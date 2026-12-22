@@ -677,8 +677,6 @@ fn normalize_provider_type(
         "github_models" | "github-models" => Some("github_models"),
         // Stepfun: was stepfun|step (stepfun-intl handled below as variant)
         "stepfun" | "step" => Some("stepfun"),
-        // KiloCli: was kilocli|kilo-cli
-        "kilocli" | "kilo-cli" => Some("kilocli"),
         // OpenAI chat-completions: V2's `Provider::kind` default/legacy
         // literal for a plain OpenAI-compatible endpoint was `openai-chat`
         // (see zeroclaw-providers' wire-kind constant), never folded into

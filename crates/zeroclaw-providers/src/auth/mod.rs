@@ -1407,10 +1407,7 @@ const GEMINI_PERSONAL_ACCOUNT_WARNING: &str = concat!(
     "Continue only with your own Google Cloud OAuth client and an account licensed\n",
     "for Gemini Code Assist Standard or Enterprise.\n",
     "\n",
-    "For everything else, use one of:\n",
-    "  - providers.models.gemini.<alias> with an API key\n",
-    "  - providers.models.antigravity_cli.<alias> with a Gemini API key, Agent\n",
-    "    Platform, or Gemini Enterprise\n",
+    "For everything else, use providers.models.gemini.<alias> with an API key\n",
     "================================================================================",
 );
 

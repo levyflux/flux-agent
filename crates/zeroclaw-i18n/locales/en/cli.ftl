@@ -1306,10 +1306,7 @@ cli-auth-gemini-personal-account-warning =
     Continue only with your own Google Cloud OAuth client and an account licensed
     for Gemini Code Assist Standard or Enterprise.
 
-    For everything else, use one of:
-      - providers.models.gemini.<alias> with an API key
-      - providers.models.antigravity_cli.<alias> with a Gemini API key, Agent
-        Platform, or Gemini Enterprise
+    For everything else, use providers.models.gemini.<alias> with an API key
     ================================================================================
 cli-auth-xai-device-code-started = xAI device-code login started.
 cli-auth-oauth-visit = Visit: {$uri}

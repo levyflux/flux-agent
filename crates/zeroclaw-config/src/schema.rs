@@ -1140,8 +1140,7 @@ pub struct ModelProviderConfig {
     /// OpenAI-compatible `/models` listing (the gateway is the source of truth
     /// for its prices), filling cost-tracking rates for models the operator
     /// has NOT priced under `[cost.rates]` / `pricing`. Models the gateway does
-    /// not price (or providers with no HTTP `/models` listing at all, such as
-    /// a subprocess gateway like `kilocli`) fall back to the public models.dev
+    /// not price (or providers with no HTTP `/models` listing at all) fall back to the public models.dev
     /// catalog. Configured rates always win; live prices only fill gaps. A
     /// background task refreshes the price snapshot hourly; the cost-recording
     /// path reads the cached snapshot and never blocks on the network. Default
@@ -3270,9 +3269,7 @@ pub struct GeminiModelProviderConfig {
 pub const GEMINI_CLI_PROVIDER_RETIRED: &str = "the `gemini_cli` model provider is retired: \
      Google replaced Gemini CLI with Antigravity CLI, and Gemini CLI stopped serving Google AI \
      free, Pro, and Ultra accounts on June 18, 2026. Move this alias to \
-     `[providers.models.antigravity_cli.<alias>]` (Antigravity CLI over `agy acp`, with a Gemini \
-     API key, Agent Platform, or Gemini Enterprise) or to `[providers.models.gemini.<alias>]` \
-     with an API key, point agent `model_provider` references at the new alias, then remove \
+     `[providers.models.gemini.<alias>]` with an API key, point agent `model_provider` references at the new alias, then remove \
      the `gemini_cli` section";
 
 /// Why an enabled `[gemini_cli]` tool section is refused, and what to use
@@ -3281,8 +3278,7 @@ pub const GEMINI_CLI_PROVIDER_RETIRED: &str = "the `gemini_cli` model provider i
 pub const GEMINI_CLI_TOOL_RETIRED: &str = "the `gemini_cli` tool is removed: Google replaced \
      Gemini CLI with Antigravity CLI, and Gemini CLI stopped serving Google AI free, Pro, and \
      Ultra accounts on June 18, 2026. Set `[gemini_cli] enabled = false` (or delete the \
-     section) and delegate coding tasks to `claude_code`, `codex_cli`, or `opencode_cli`; an \
-     Antigravity CLI coding tool is tracked in zeroclaw-labs/zeroclaw#11075";
+     section) and delegate coding tasks to `claude_code`, `codex_cli`, or `opencode_cli`";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
@@ -3302,7 +3298,7 @@ impl ModelEndpoint for GeminiCliEndpoint {
 #[prefix = "providers.models.gemini_cli"]
 /// Retired. Kept so existing configs still parse and fail validation with
 /// [`GEMINI_CLI_PROVIDER_RETIRED`] instead of being dropped silently. Use
-/// `[providers.models.antigravity_cli.<alias>]` instead.
+/// `[providers.models.gemini.<alias>]` instead.
 pub struct GeminiCliModelProviderConfig {
     #[nested]
     #[serde(flatten)]
@@ -3310,135 +3306,6 @@ pub struct GeminiCliModelProviderConfig {
     /// Path to the `gemini` CLI binary. Falls back to `gemini` (PATH lookup).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary_path: Option<String>,
-}
-
-// ── Grok Build CLI (subprocess wrapper) ──
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.models.grok_cli"]
-pub struct GrokCliModelProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: ModelProviderConfig,
-    /// Absolute path or bare executable name for the `grok` CLI (default: `grok`).
-    /// Bare names resolve only from absolute PATH directories; empty and relative
-    /// PATH entries are ignored before the subprocess working directory is set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary_path: Option<String>,
-    /// Required absolute working directory for the `grok` subprocess and ACP
-    /// session boundary. The directory must exist when the provider is built.
-    /// Project-scoped Grok config is resolved relative to this path.
-    pub working_directory: String,
-    /// Extra environment variable names inherited by the `grok`
-    /// subprocess. Values are resolved from the ZeroClaw process environment
-    /// at spawn time. The default is empty so unrelated daemon secrets remain
-    /// blocked. `XAI_API_KEY` is the sole supported provider-owned name and
-    /// enables API-key authentication when explicitly listed and non-empty;
-    /// other `XAI_*` and all `GROK_*` names are rejected. The typed alias
-    /// `api_key` is the alternative to listing `XAI_API_KEY`; setting both is
-    /// rejected.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[credential_class = "legacy_env_path"]
-    pub env_passthrough: Vec<String>,
-    /// Extra global Grok long flags inserted before `agent stdio`. Known
-    /// options may put their value in the next token; other value-taking
-    /// options use `--flag=value`. Positional and short arguments are rejected.
-    /// ZeroClaw defaults to `--sandbox strict`, `--permission-mode dontAsk`,
-    /// and an empty built-in tool set. Providing the corresponding flags here
-    /// is an explicit per-alias opt-in to relax those defaults. ACP transport,
-    /// prompt/model/session, cwd, debug-file, and update-policy flags are
-    /// reserved.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub extra_args: Vec<String>,
-    /// Maximum cumulative stdout bytes accepted from `grok agent stdio` for
-    /// one ACP request. When unset, ZeroClaw uses 4 MiB. Values must be
-    /// between 1 MiB and 64 MiB; the provider rejects invalid values when it
-    /// is constructed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_acp_stdout_bytes: Option<usize>,
-}
-
-// ── Antigravity CLI (ACP subprocess) ──
-
-/// How the `agy acp` child authenticates for an `antigravity_cli` alias.
-///
-/// ZeroClaw is an outer harness that injects its own system prompt, so
-/// Google's current Antigravity terms permit only API-key, Agent Platform,
-/// and Gemini Enterprise sign-in for it. Personal Google sign-in is accepted
-/// by the schema but refused when the provider is built.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, zeroclaw_macros::ConfigEnum,
-)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum AntigravityCliAuthMethod {
-    /// Gemini Developer API key from this alias's `api_key` secret. The key
-    /// is sent to the child over ACP stdin, never in argv or the environment.
-    #[default]
-    GeminiApiKey,
-    /// Gemini Enterprise Agent Platform (formerly Vertex AI) with Application
-    /// Default Credentials.
-    AgentPlatform,
-    /// Gemini Enterprise sign-in cached in this alias's isolated Antigravity
-    /// state directory. Explicit opt-in; the provider refuses sessions whose
-    /// reported tier is not a business tier.
-    OauthBusiness,
-    /// Personal Google sign-in. Refused: Google's Antigravity terms do not
-    /// currently permit consumer sign-in inside third-party harnesses.
-    OauthPersonal,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.models.antigravity_cli"]
-pub struct AntigravityCliModelProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: ModelProviderConfig,
-    /// Absolute path or bare executable name for the Antigravity CLI
-    /// (default: `agy`). Bare names resolve only from absolute PATH
-    /// directories; empty and relative PATH entries are ignored.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary_path: Option<String>,
-    /// Required absolute working directory for the `agy acp` subprocess and
-    /// ACP session boundary. The directory must exist when the provider is
-    /// built.
-    pub working_directory: String,
-    /// Authentication method for the child. Defaults to `gemini_api_key`,
-    /// which requires this alias's `api_key`. `oauth_personal` is refused.
-    #[serde(default)]
-    pub auth_method: AntigravityCliAuthMethod,
-    /// Absolute directory for this alias's Antigravity state (`agy
-    /// --gemini-dir`). Defaults to `<zeroclaw dir>/antigravity_cli/<alias>`
-    /// so a personal sign-in cached in `~/.gemini` is never reused. It must
-    /// be a real directory (not a link) owned by the user running ZeroClaw;
-    /// it is created, or tightened, to owner-only access. For
-    /// `oauth_business`, sign in once with `agy acp --login --gemini-dir
-    /// <this directory>`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state_directory: Option<String>,
-    /// Extra environment variable names inherited by the `agy` subprocess,
-    /// resolved from the ZeroClaw process environment at spawn time (for
-    /// example `GOOGLE_CLOUD_PROJECT` for `agent_platform`). Gemini API key
-    /// variables are rejected; use the typed `api_key` instead.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[credential_class = "legacy_env_path"]
-    pub env_passthrough: Vec<String>,
-    /// Extra `agy acp` flags. Only known flags are accepted:
-    /// `--sandbox`, `--dangerously-skip-permissions`,
-    /// `--process-per-session`, `--include-default-customizations=<bool>`,
-    /// `--add-dir <dir>`, and `--agent <name>`. Transport, state, login,
-    /// telemetry, logging, and endpoint flags are reserved.
-    /// `--dangerously-skip-permissions` also authorizes ZeroClaw to approve
-    /// the child's permission requests for this alias.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub extra_args: Vec<String>,
-    /// Maximum cumulative stdout bytes accepted from `agy acp` for one ACP
-    /// request. When unset, ZeroClaw uses 4 MiB. Values must be between
-    /// 1 MiB and 64 MiB.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_acp_stdout_bytes: Option<usize>,
 }
 
 // ── LMStudio (local default) ──
@@ -3868,34 +3735,6 @@ pub struct OpencodeModelProviderConfig {
     pub base: ModelProviderConfig,
 }
 
-// ── KiloCli (subprocess wrapper) ──
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum KiloCliEndpoint {
-    #[default]
-    LocalSubprocess,
-}
-impl ModelEndpoint for KiloCliEndpoint {
-    fn uri(&self) -> &'static str {
-        match self {
-            Self::LocalSubprocess => "subprocess://kilocli",
-        }
-    }
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.models.kilocli"]
-pub struct KiloCliModelProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: ModelProviderConfig,
-    /// Path to the `kilo` CLI binary. Falls back to `kilo` (PATH lookup).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary_path: Option<String>,
-}
-
 // ── Kilo (AI Gateway — OpenAI-compatible) ──
 
 /// Kilo AI Gateway endpoint. Single canonical endpoint at kilo.ai.
@@ -4123,8 +3962,6 @@ impl_default_family_endpoint! {
     BaichuanModelProviderConfig,
     GeminiModelProviderConfig,
     GeminiCliModelProviderConfig,
-    GrokCliModelProviderConfig,
-    AntigravityCliModelProviderConfig,
     LmstudioModelProviderConfig,
     LlamacppModelProviderConfig,
     SglangModelProviderConfig,
@@ -4142,7 +3979,6 @@ impl_default_family_endpoint! {
     InceptionModelProviderConfig,
     SyntheticModelProviderConfig,
     OpencodeModelProviderConfig,
-    KiloCliModelProviderConfig,
     CustomModelProviderConfig,
     BedrockModelProviderConfig,
 }
@@ -36523,32 +36359,6 @@ auto_save = true
         assert!(serialized.contains("tool_result_image_policy = \"image_url\""));
     }
 
-    #[::core::prelude::v1::test]
-    fn grok_cli_alias_requires_working_directory() {
-        let error = toml::from_str::<GrokCliModelProviderConfig>("model = \"grok-4.5\"")
-            .expect_err("missing ACP session boundary must fail");
-        assert!(error.to_string().contains("working_directory"));
-    }
-
-    #[::core::prelude::v1::test]
-    fn grok_cli_alias_deserializes_explicit_working_directory() {
-        let parsed: GrokCliModelProviderConfig = toml::from_str(
-            r#"
-                model = "grok-4.5"
-                working_directory = "/srv/zeroclaw/workspace"
-                env_passthrough = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
-                max_acp_stdout_bytes = 8388608
-            "#,
-        )
-        .expect("explicit Grok ACP cwd");
-        assert_eq!(parsed.working_directory, "/srv/zeroclaw/workspace");
-        assert_eq!(
-            parsed.env_passthrough,
-            ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
-        );
-        assert_eq!(parsed.max_acp_stdout_bytes, Some(8_388_608));
-    }
-
     #[test]
     async fn retired_gemini_cli_provider_fails_validation_with_migration_path() {
         let mut config = Config::default();
@@ -36566,7 +36376,7 @@ auto_save = true
             "{error}"
         );
         assert!(error.contains("retired"), "{error}");
-        assert!(error.contains("antigravity_cli"), "{error}");
+        assert!(error.contains("providers.models.gemini.<alias>"), "{error}");
 
         config.providers.models.gemini_cli.clear();
         config
@@ -36646,38 +36456,6 @@ auto_save = true
                 error.contains("max_execution_tree_iterations"),
                 "{label}: the unrelated error must not be hidden by the retired section: {error}"
             );
-        }
-    }
-
-    #[test]
-    async fn antigravity_cli_alias_requires_working_directory_and_defaults_to_api_key() {
-        let error = toml::from_str::<AntigravityCliModelProviderConfig>(
-            "model = \"gemini-3.8-flash-high\"",
-        )
-        .expect_err("working_directory is required");
-        assert!(error.to_string().contains("working_directory"));
-
-        let parsed: AntigravityCliModelProviderConfig = toml::from_str(
-            r#"
-                model = "gemini-3.8-flash-high"
-                working_directory = "/srv/zeroclaw/workspace"
-            "#,
-        )
-        .expect("minimal Antigravity alias");
-        assert_eq!(parsed.auth_method, AntigravityCliAuthMethod::GeminiApiKey);
-        assert_eq!(parsed.state_directory, None);
-
-        for (raw, expected) in [
-            ("gemini_api_key", AntigravityCliAuthMethod::GeminiApiKey),
-            ("agent_platform", AntigravityCliAuthMethod::AgentPlatform),
-            ("oauth_business", AntigravityCliAuthMethod::OauthBusiness),
-            ("oauth_personal", AntigravityCliAuthMethod::OauthPersonal),
-        ] {
-            let parsed: AntigravityCliModelProviderConfig = toml::from_str(&format!(
-                "working_directory = \"/srv/w\"\nauth_method = \"{raw}\""
-            ))
-            .expect("auth method parses");
-            assert_eq!(parsed.auth_method, expected);
         }
     }
 

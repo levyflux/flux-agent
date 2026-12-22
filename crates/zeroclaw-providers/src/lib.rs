@@ -1,8 +1,6 @@
 //! ModelProvider subsystem for model inference backends.
 
-pub(crate) mod acp_cli;
 pub mod anthropic;
-pub mod antigravity_cli;
 pub mod auth;
 pub mod azure_openai;
 pub mod bedrock;
@@ -14,10 +12,8 @@ pub mod dispatch;
 pub mod embedding;
 pub mod factory;
 pub mod gemini;
-pub mod grok_cli;
 pub mod hailo_ollama;
 pub mod integrations;
-pub mod kilocli;
 pub mod model_pin;
 pub mod models_dev;
 pub mod multimodal;
@@ -1425,10 +1421,6 @@ pub fn canonicalize_v2_model_provider_name(name: &str) -> &str {
         "volcengine" | "ark" | "doubao-cn" => "doubao",
         // Gemini CLI is its own typed slot (subprocess runtime).
         "gemini-cli" => "gemini_cli",
-        // Grok Build CLI is its own typed slot (subprocess runtime).
-        "grok-cli" | "grokcli" => "grok_cli",
-        // Antigravity CLI is its own typed slot (ACP subprocess runtime).
-        "antigravity-cli" | "agy" => "antigravity_cli",
         // Stepfun-intl folds with a different uri at the schema layer.
         "stepfun-intl" | "step-intl" => "stepfun",
         // Anthropic special folds.
@@ -2319,9 +2311,6 @@ pub fn list_model_providers() -> Vec<ModelProviderInfo> {
             ("perplexity", "Perplexity", false),
             ("cohere", "Cohere", false),
             ("copilot", "GitHub Copilot", false),
-            ("grok_cli", "Grok Build CLI", true),
-            ("antigravity_cli", "Antigravity CLI", true),
-            ("kilocli", "KiloCLI", true),
             ("kilo", "Kilo", false),
             ("zerorouter", "ZeroRouter", false),
             ("lmstudio", "LM Studio", true),
@@ -2489,7 +2478,6 @@ mod tests {
         assert_eq!(recommendation("ollama"), None);
         assert_eq!(recommendation("atomic_chat"), None);
         assert_eq!(recommendation("gemini_cli"), None);
-        assert_eq!(recommendation("kilocli"), None);
         assert_eq!(recommendation("anthropic"), None);
     }
 
@@ -3961,30 +3949,6 @@ model = "{MODEL}"
             Err(error) => error.to_string(),
         };
         assert!(error.contains("retired"), "{error}");
-        assert!(error.contains("antigravity_cli"), "{error}");
-    }
-
-    #[test]
-    fn factory_grok_cli() {
-        let error = match create_model_provider("grok_cli", None) {
-            Ok(_) => panic!("unscoped grok_cli provider must fail"),
-            Err(error) => error,
-        };
-        assert!(error.to_string().contains("working_directory"));
-    }
-
-    #[test]
-    fn factory_antigravity_cli() {
-        let error = match create_model_provider("antigravity_cli", Some("test-key")) {
-            Ok(_) => panic!("unscoped antigravity_cli provider must fail"),
-            Err(error) => error,
-        };
-        assert!(error.to_string().contains("working_directory"));
-    }
-
-    #[test]
-    fn factory_kilocli() {
-        assert!(create_model_provider("kilocli", None).is_ok());
     }
 
     #[test]
@@ -4546,8 +4510,7 @@ model = "{MODEL}"
         // `normalize_model_provider_type` in `schema/v2.rs` and never reach
         // the runtime. `azure` is excluded (typed-config required, see
         // `listed_model_providers_are_constructible` skip list); `custom` is
-        // excluded (URI required); `grok_cli` and `antigravity_cli` are
-        // excluded because ACP requires an explicit absolute working_directory.
+        // excluded (URI required).
         // Dedicated factory tests cover each required-config family.
         let canonical = [
             "openrouter",
@@ -4585,7 +4548,6 @@ model = "{MODEL}"
             "perplexity",
             "cohere",
             "copilot",
-            "kilocli",
             "nvidia",
             "astrai",
             "avian",
@@ -4639,12 +4601,6 @@ model = "{MODEL}"
             // The custom slot requires a uri (no family-default endpoint);
             // covered by dedicated factory tests.
             if model_provider.name == "custom" {
-                continue;
-            }
-            // ACP CLI providers deliberately refuse the daemon cwd as an
-            // implicit trust boundary; a typed alias must provide
-            // working_directory.
-            if matches!(model_provider.name, "grok_cli" | "antigravity_cli") {
                 continue;
             }
             let api_key = if model_provider.name == "hailo_ollama" {

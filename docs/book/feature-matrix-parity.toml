@@ -258,14 +258,6 @@ hermes = "partial"
 openclaw = "supported"
 hermes = "supported"
 
-[providers.grok_cli]
-openclaw = "none"
-hermes = "none"
-
-[providers.antigravity_cli]
-openclaw = "none"
-hermes = "none"
-
 [providers.bedrock]
 openclaw = "supported"
 hermes = "supported"
@@ -479,10 +471,6 @@ openclaw = "supported"
 hermes = "none"
 
 [providers.opencode]
-openclaw = "supported"
-hermes = "none"
-
-[providers.kilocli]
 openclaw = "supported"
 hermes = "none"
 
