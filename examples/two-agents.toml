@@ -12,6 +12,8 @@ schema_version = 4
 
 [providers.models.anthropic.main]
 model = "claude-opus-5-6"
+# Without this only 32000 tokens are used. Set it to your model's real limit.
+# context_window =
 # Answers only when the main model fails. Define the alias before using it:
 # fallback = ["opencode.backup"]
 
