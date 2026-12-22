@@ -1,4 +1,5 @@
-//! Named tool sets for a risk profile's `allowed_tools`.
+//! Named tool sets for a risk profile's `allowed_tools`, as granted by
+//! `examples/two-agents.toml`.
 //!
 //! Reading the web and acting on the owner's behalf are split on purpose.
 //! Page text can carry instructions aimed at the model, so an agent that

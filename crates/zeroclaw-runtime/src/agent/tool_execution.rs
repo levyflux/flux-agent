@@ -260,8 +260,9 @@ pub(crate) fn undispatchable_tool_outcome(
             duration,
         )
     } else {
-        unavailable_tool_outcome(
+        refused_tool_outcome(
             call_name,
+            format!("Tool not available in this turn: {call_name}"),
             tool_call_id_owned,
             &full_args,
             meta,
@@ -303,15 +304,15 @@ fn unknown_tool_outcome(
     }
 }
 
-fn unavailable_tool_outcome(
+fn refused_tool_outcome(
     call_name: &str,
+    reason: String,
     tool_call_id_owned: Option<String>,
     full_args: &str,
     meta: &TurnMeta<'_>,
     observer: &dyn Observer,
     duration: Duration,
 ) -> ToolExecutionOutcome {
-    let reason = format!("Tool not available in this turn: {call_name}");
     observer.record_event(&ObserverEvent::ToolCall {
         tool: call_name.to_string(),
         tool_call_id: tool_call_id_owned,
@@ -427,8 +428,9 @@ async fn execute_one_tool_with_provenance(
         DispatchResolution::Unavailable => {
             return Ok(CompletedToolExecution {
                 executed_tool_name: None,
-                outcome: unavailable_tool_outcome(
+                outcome: refused_tool_outcome(
                     call_name,
+                    format!("Tool not available in this turn: {call_name}"),
                     tool_call_id_owned,
                     &full_args,
                     meta,
@@ -452,6 +454,31 @@ async fn execute_one_tool_with_provenance(
         }
     };
     let tool = resolved.tool();
+    if let Some(reason) = crate::agent::fallback_policy::refusal(tool.name(), &call_arguments) {
+        ::zeroclaw_log::record!(
+            WARN,
+            ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Fail)
+                .with_category(::zeroclaw_log::EventCategory::Tool)
+                .with_outcome(::zeroclaw_log::EventOutcome::Failure)
+                .with_attrs(::serde_json::json!({
+                    "tool": tool.name(),
+                    "tool_call_id": tool_call_id,
+                })),
+            "tool refused by the fallback model limit"
+        );
+        return Ok(CompletedToolExecution {
+            executed_tool_name: None,
+            outcome: refused_tool_outcome(
+                call_name,
+                reason,
+                tool_call_id_owned,
+                &full_args,
+                meta,
+                observer,
+                start.elapsed(),
+            ),
+        });
+    }
 
     use ::zeroclaw_log::Instrument;
     let tool_span = ::zeroclaw_log::info_span!(

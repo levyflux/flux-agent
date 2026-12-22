@@ -1727,6 +1727,28 @@ pub fn run_tool_call_loop(
 }
 
 async fn run_tool_call_loop_impl<'a>(
+    p: ToolLoop<'a>,
+    initial_ingress: Option<InitialIngressSubject<'a>>,
+    seed_reported_usage: Option<ReportedRequestUsage>,
+    repetition_guard: Option<&'a std::sync::Mutex<repetition::RepetitionGuard>>,
+) -> Result<String> {
+    let allowed = p
+        .exec
+        .security
+        .and_then(|security| security.fallback_model_tools.clone());
+    crate::agent::fallback_policy::scope(
+        allowed,
+        Box::pin(run_tool_call_loop_unguarded(
+            p,
+            initial_ingress,
+            seed_reported_usage,
+            repetition_guard,
+        )),
+    )
+    .await
+}
+
+async fn run_tool_call_loop_unguarded<'a>(
     mut p: ToolLoop<'a>,
     initial_ingress: Option<InitialIngressSubject<'a>>,
     seed_reported_usage: Option<ReportedRequestUsage>,

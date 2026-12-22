@@ -7,6 +7,7 @@ pub mod cost;
 pub mod dispatcher;
 pub mod eval;
 pub mod execution_tree_budget;
+pub(crate) mod fallback_policy;
 pub mod history;
 pub mod history_pruner;
 pub mod history_trim;

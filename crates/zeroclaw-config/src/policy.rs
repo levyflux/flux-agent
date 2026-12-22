@@ -364,6 +364,8 @@ pub struct SecurityPolicy {
     /// allowed set comes from `allowed_tools` or from the unrestricted
     /// default). `None` and `Some(vec![])` both mean "exclude nothing".
     pub excluded_tools: Option<Vec<String>>,
+    /// Mirrors `RiskProfileConfig.fallback_model_tools`. `None` means no limit.
+    pub fallback_model_tools: Option<Vec<String>>,
     /// Tools that never require approval in this profile. Mirrors
     /// `RiskProfileConfig.auto_approve`.
     pub auto_approve: Vec<String>,
@@ -816,6 +818,7 @@ impl Default for SecurityPolicy {
             shell_max_memory_mb: 0,
             allowed_tools: None,
             excluded_tools: None,
+            fallback_model_tools: None,
             auto_approve: vec![],
             always_ask: vec![],
             sandbox_enabled: None,
@@ -6271,6 +6274,8 @@ impl SecurityPolicy {
             } else {
                 Some(risk_profile.excluded_tools.clone())
             },
+            fallback_model_tools: (!risk_profile.fallback_model_tools.is_empty())
+                .then(|| risk_profile.fallback_model_tools.clone()),
             auto_approve: risk_profile.auto_approve.clone(),
             always_ask: risk_profile.always_ask.clone(),
             sandbox_enabled: risk_profile.sandbox_enabled,
@@ -6664,6 +6669,7 @@ mod tests {
             allowed_tools: vec!["shell".into(), "memory_recall".into()],
             deny_all_tools: false,
             excluded_tools: vec!["spawn_subagent".into()],
+            fallback_model_tools: vec!["ask_user".into()],
             sandbox_enabled: Some(true),
             sandbox_backend: Some("firejail".into()),
             firejail_args: vec!["--net=none".into()],
@@ -6706,6 +6712,11 @@ mod tests {
             policy.excluded_tools.as_deref(),
             Some(&["spawn_subagent".to_string()][..]),
             "excluded_tools must reach the policy"
+        );
+        assert_eq!(
+            policy.fallback_model_tools,
+            Some(vec!["ask_user".to_string()]),
+            "fallback_model_tools must reach the policy"
         );
         assert_eq!(policy.sandbox_enabled, Some(true), "sandbox_enabled");
         assert_eq!(

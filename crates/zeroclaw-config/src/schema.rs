@@ -15774,6 +15774,18 @@ pub struct RiskProfileConfig {
     /// `<server>__<tool>` MCP names that would otherwise be auto-admitted
     /// by the `allowed_tools` MCP exception described above.
     pub excluded_tools: Vec<String>,
+    /// flux-agent: the only tools this profile may run once a fallback model
+    /// has answered in the current turn, including a delegate it waited for.
+    /// Empty means no such limit. It is an allowlist so that a new or
+    /// misspelled tool is refused rather than let through. MCP tools must be
+    /// named as `<server>__<tool>`; nothing is admitted automatically.
+    ///
+    /// While it is set, `delegate` with `background = true` is refused,
+    /// because a background result does not report which model wrote it.
+    /// The limit covers one turn, and a delegate follows its own profile, so
+    /// set this on every profile that holds a tool you want protected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_model_tools: Vec<String>,
     /// Glob patterns that `file_read` paths must match (matched against the
     /// canonicalized absolute path). Empty list disables glob filtering,
     /// preserving the backward-compatible behaviour where any path inside an
@@ -15811,6 +15823,7 @@ impl Default for RiskProfileConfig {
             approval_route: None,
             allowed_tools: Vec::new(),
             deny_all_tools: false,
+            fallback_model_tools: Vec::new(),
             excluded_tools: Vec::new(),
             file_read_allowed_patterns: Vec::new(),
             sandbox_enabled: None,

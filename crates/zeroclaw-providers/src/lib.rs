@@ -11,6 +11,7 @@ pub mod decision;
 pub mod dispatch;
 pub mod embedding;
 pub mod factory;
+pub mod fallback_guard;
 pub mod gemini;
 pub mod hailo_ollama;
 pub mod integrations;

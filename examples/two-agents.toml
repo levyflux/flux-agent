@@ -1,0 +1,111 @@
+# flux-agent: two agents, so that text on a web page cannot reach a tool that
+# acts. The researcher reads pages. The operator talks to you and schedules.
+#
+# Copy this to config.toml in your flux-agent directory, then:
+#   - set the key:   zeroclaw config set providers.models.anthropic.main.api_key
+#   - list the sites the researcher may read, in both allowed_domains below
+#   - add a channel and name it under [agents.operator] channels
+#
+# crates/zeroclaw-runtime/tests/two_agents_example.rs checks this file.
+
+schema_version = 4
+
+[providers.models.anthropic.main]
+model = "claude-opus-5-6"
+# Answers only when the main model fails. Define the alias before using it:
+# fallback = ["opencode.backup"]
+
+# ── Operator: the agent you talk to ──────────────────────────────────────────
+
+[agents.operator]
+model_provider = "anthropic.main"
+risk_profile = "operator"
+runtime_profile = "operator"
+delegate_same_risk_profile = false
+# "independent" is required. A "bounded" delegate only gets tools the operator
+# also has, so the researcher would have no web_read.
+delegates = [{ agent = "researcher", mode = "independent" }]
+
+[runtime_profiles.operator]
+agentic = true
+
+[risk_profiles.operator]
+level = "supervised"
+workspace_only = true
+# Leave this empty. cron_add can schedule shell commands, and this blocks them.
+allowed_commands = []
+allowed_tools = [
+    "delegate",
+    "ask_user",
+    "escalate_to_human",
+    "memory_recall",
+    "memory_store",
+    "file_read",
+    "cron_add",
+    "cron_list",
+    "cron_remove",
+    "cron_runs",
+    "cron_update",
+]
+# Everything else in allowed_tools asks you first.
+auto_approve = [
+    "delegate",
+    "ask_user",
+    "escalate_to_human",
+    "memory_recall",
+    "file_read",
+    "cron_list",
+    "cron_runs",
+]
+# Once a fallback model has answered in a turn, only these still run: it can
+# look things up and tell you, but not change or submit anything.
+fallback_model_tools = [
+    "delegate",
+    "ask_user",
+    "escalate_to_human",
+    "memory_recall",
+    "file_read",
+    "cron_list",
+    "cron_runs",
+]
+
+[risk_profiles.operator.delegation_policy]
+mode = "allow"
+
+# ── Researcher: reads pages, cannot act ──────────────────────────────────────
+
+[agents.researcher]
+model_provider = "anthropic.main"
+risk_profile = "researcher"
+runtime_profile = "researcher"
+delegate_same_risk_profile = false
+
+[runtime_profiles.researcher]
+agentic = true
+
+# Not "read_only": that level also blocks web_read. The tool list is what keeps
+# this agent from acting.
+[risk_profiles.researcher]
+level = "supervised"
+workspace_only = true
+allowed_commands = []
+allowed_tools = ["web_read", "web_search_tool", "memory_recall", "calculator"]
+auto_approve = ["web_read", "web_search_tool", "memory_recall", "calculator"]
+
+# ── Web access ───────────────────────────────────────────────────────────────
+
+[web_fetch]
+enabled = true
+allowed_domains = ["example.com"]
+
+# Off because the default provider scrapes DuckDuckGo, which can get this
+# machine blocked. Choose a search_provider that has an API, then turn it on.
+[web_search]
+enabled = false
+
+# Set automation_enabled = true to render pages that need scripts. It needs
+# agent-browser installed.
+[browser]
+enabled = false
+automation_enabled = false
+allowed_domains = ["example.com"]

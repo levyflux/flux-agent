@@ -360,6 +360,9 @@ fn record_successful_provider_fallback(record: Option<&ProviderFallbackRecord>) 
 /// A primary/direct accepted response intentionally clears an earlier fallback
 /// candidate in the same outer delivery scope.
 pub(crate) fn commit_accepted_provider_route(route: Option<ProviderFallbackAttribution>) {
+    if route.is_some() {
+        crate::fallback_guard::mark();
+    }
     let _ = PROVIDER_FALLBACK.try_with(|cell| *cell.borrow_mut() = route);
 }
 

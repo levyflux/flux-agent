@@ -4311,6 +4311,8 @@ impl DelegateTool {
             // Spawned tasks drop task-locals; carry the parent turn's event
             // sink so each worker's tool calls still reach it.
             let parent_turn_events = crate::agent::tool_execution::current_parent_turn_events();
+            // flux-agent: a fallback inside this worker counts for the caller.
+            let fallback_mark = zeroclaw_providers::fallback_guard::FallbackMark::current_or_new();
 
             // Build this worker's cost-tracking context BEFORE the detached
             // spawn from the TARGET's resolved policy, and carry it into the
@@ -4370,42 +4372,45 @@ impl DelegateTool {
                     // Boxed so the parent-events scope holds only a pointer. Inline,
                     // the worker chain overflowed a 2 MiB debug test stack in a nested
                     // fan-out (cancelling_the_root_turn_stops_every_parallel_worker).
-                    let result = crate::agent::tool_execution::scope_parent_turn_events(
-                        parent_turn_events,
-                        Box::pin(ExecutionTreeBudget::scope_optional(
-                            inherited_budget,
-                            TOOL_LOOP_THREAD_ID.scope(
-                                thread_scope,
-                                crate::sop::active_scope::with_inherited_headless_step_scope(
-                                    step_scope,
-                                    scope_delegate_session_key(session_key, async move {
-                                        crate::agent::tool_receipts::TOOL_LOOP_RECEIPT_CONTEXT
-                                            .scope(receipt_scope, async move {
-                                                let worker: std::pin::Pin<
-                                                    Box<
-                                                        dyn std::future::Future<
-                                                                Output = anyhow::Result<ToolResult>,
-                                                            > + Send
-                                                            + '_,
-                                                    >,
-                                                > = Box::pin(
-                                                    inner.execute_sync_with_target_admission(
-                                                        &agent_name,
-                                                        &prompt,
-                                                        &args_clone,
-                                                        DelegateAdmission::Required,
-                                                        target_execution_admission,
-                                                    ),
-                                                );
-                                                worker.await
-                                            })
-                                            .await
-                                    }),
+                    let result = fallback_mark
+                        .scope(crate::agent::tool_execution::scope_parent_turn_events(
+                            parent_turn_events,
+                            Box::pin(ExecutionTreeBudget::scope_optional(
+                                inherited_budget,
+                                TOOL_LOOP_THREAD_ID.scope(
+                                    thread_scope,
+                                    crate::sop::active_scope::with_inherited_headless_step_scope(
+                                        step_scope,
+                                        scope_delegate_session_key(session_key, async move {
+                                            crate::agent::tool_receipts::TOOL_LOOP_RECEIPT_CONTEXT
+                                                .scope(receipt_scope, async move {
+                                                    let worker: std::pin::Pin<
+                                                        Box<
+                                                            dyn std::future::Future<
+                                                                    Output = anyhow::Result<
+                                                                        ToolResult,
+                                                                    >,
+                                                                > + Send
+                                                                + '_,
+                                                        >,
+                                                    > = Box::pin(
+                                                        inner.execute_sync_with_target_admission(
+                                                            &agent_name,
+                                                            &prompt,
+                                                            &args_clone,
+                                                            DelegateAdmission::Required,
+                                                            target_execution_admission,
+                                                        ),
+                                                    );
+                                                    worker.await
+                                                })
+                                                .await
+                                        }),
+                                    ),
                                 ),
-                            ),
-                        )),
-                    )
-                    .await;
+                            )),
+                        ))
+                        .await;
                     (agent_name_for_return, result)
                 }
                 .instrument(::zeroclaw_log::attribution_span!(
@@ -22558,6 +22563,33 @@ command = "rm independent-delegate-marker"
             "recovered output must identify the requested and served candidates exactly once: \
              {output:?}"
         );
+    }
+
+    /// flux-agent: the caller must learn of a delegate's fallback, also when
+    /// the delegate runs in a spawned parallel worker.
+    #[tokio::test]
+    async fn delegate_fallback_marks_the_calling_turn() {
+        use zeroclaw_providers::fallback_guard::{FallbackMark, fallback_used};
+        for args in [
+            json!({"agent": "target", "prompt": "respond"}),
+            json!({"parallel": ["target"], "prompt": "respond"}),
+        ] {
+            let (primary, _requests) = start_failing_chat_server(503).await;
+            let backup = start_final_chat_server(vec!["fallback reply"]).await;
+            let (config, _fixture_dir) =
+                fallback_delegate_config(primary.uri.clone(), backup.uri.clone(), true);
+            let tool = fallback_delegate_tool(config, None);
+            FallbackMark::default()
+                .scope(async {
+                    let result = tool.execute(args.clone()).await.expect("completes");
+                    assert!(
+                        result.output.contains("fallback reply"),
+                        "{args}: {result:?}"
+                    );
+                    assert!(fallback_used(), "{args}");
+                })
+                .await;
+        }
     }
 
     #[tokio::test]

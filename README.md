@@ -10,8 +10,14 @@ A lean, self-hosted agent bot runtime in Rust, for one owner on one machine.
 
 ## Status
 
-Early work. The code is still the upstream v0.9.1 source: crate, binary and
-config names have not been changed yet, and there are no flux-agent releases.
+Early work. The code is upstream v0.9.1 with parts removed and a few added:
+[NOTICE](NOTICE) lists the changes. Crate, binary and config names have not been
+changed yet, and there are no flux-agent releases. Build it from source.
+
+[examples/two-agents.toml](examples/two-agents.toml) is the recommended starting
+configuration. One agent reads web pages and cannot act; the other acts and
+cannot read pages.
+
 The upstream documentation is kept in [README.upstream.md](README.upstream.md).
 
 ## License

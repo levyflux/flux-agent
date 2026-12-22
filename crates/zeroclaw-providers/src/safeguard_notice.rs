@@ -92,6 +92,9 @@ pub async fn scope_safeguard_fallback<F: Future>(future: F) -> F::Output {
 /// tool-loop round. This mirrors Reliable's generic accepted-response record
 /// and prevents stale notices from escaping at the final delivery boundary.
 pub fn commit_safeguard_fallback(notice: Option<SafeguardFallbackNotice>) {
+    if notice.is_some() {
+        crate::fallback_guard::mark();
+    }
     let _ = SAFEGUARD_FALLBACK.try_with(|cell| {
         *cell.borrow_mut() = notice;
     });
