@@ -4,9 +4,8 @@ ZeroClaw can publish an experimental prebuilt binary for Android devices.
 
 ## Supported Architectures
 
-The stable prebuilt release targets (derived from the release workflow) are:
-
-{{#include ../_snippets/hardware-release-targets.md}}
+flux-agent publishes no prebuilt binaries, so build from source. The rest of
+this section describes upstream ZeroClaw releases.
 
 `aarch64-linux-android` is the only Android target. Its release binary is
 experimental: it is attached when that build succeeds, but it is not

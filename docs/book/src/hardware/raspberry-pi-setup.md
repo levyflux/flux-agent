@@ -6,9 +6,7 @@ The runtime is small enough to run comfortably on any Pi. The only constraint is
 
 ## Hardware Compatibility
 
-Any Pi that can run a 64-bit (`aarch64`) or 32-bit (`armv7`) Raspberry Pi OS runs the pre-built binary; there is no meaningful memory floor for the runtime. The prebuilt Pi binaries come from these release targets (64-bit `aarch64` for 64-bit Raspberry Pi OS, 32-bit `armv7`/`arm` for 32-bit OS):
-
-{{#include ../_snippets/hardware-pi-targets.md}}
+Any Pi that can run a 64-bit (`aarch64`) or 32-bit (`armv7`) Raspberry Pi OS runs the pre-built binary; there is no meaningful memory floor for the runtime. flux-agent publishes no prebuilt binaries: build from source. The prebuilt options below install upstream ZeroClaw.
 
 ## Option 1: Pre-built Binary (Recommended)
 
