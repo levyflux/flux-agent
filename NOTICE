@@ -10,6 +10,10 @@ recorded in the repository commit history.
 Changes so far:
   - README.md replaced; the upstream text is kept in README.upstream.md
   - this section added to NOTICE
+  - upstream release, publishing and repository automation removed, with the
+    tests that checked it; one small CI workflow added
+  - crates/flux-tools added, and its `web_read` tool registered in the runtime
+  - default channels reduced to Telegram, Lark/Feishu, webhook and ACP
 
 The upstream NOTICE follows, unmodified.
 

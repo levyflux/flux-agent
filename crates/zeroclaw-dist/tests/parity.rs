@@ -11,17 +11,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use zeroclaw_dist::{DIST_TARGETS, PlatformFamily, ReleaseTier, find_target, required_targets};
-
-/// Required release assets that are not per-target archives: the macOS
-/// desktop bundle and the two SBOM documents (listed with the literal
-/// `${TAG}` placeholder the workflow uses). Kept exact so a new non-target
-/// asset must be classified here deliberately.
-const KNOWN_NON_TARGET_REQUIRED_ASSETS: &[&str] = &[
-    "ZeroClaw.dmg",
-    "zeroclaw-${TAG}-sbom.spdx.json",
-    "zeroclaw-${TAG}-sbom.cdx.json",
-];
+use zeroclaw_dist::{DIST_TARGETS, PlatformFamily, ReleaseTier, find_target};
 
 /// Registered targets `install.sh detect_target_triple` can never emit, each
 /// with the reason it is exempt from host detection.
@@ -84,10 +74,6 @@ fn registry_triples() -> BTreeSet<&'static str> {
     DIST_TARGETS.iter().map(|t| t.triple).collect()
 }
 
-fn indent_of(line: &str) -> usize {
-    line.len() - line.trim_start().len()
-}
-
 /// Extracts the lines of a top-level `name() {` shell function, up to its
 /// closing `}` at column zero.
 fn shell_function_body(script: &str, name: &str) -> String {
@@ -130,124 +116,6 @@ fn echoed_literals(body: &str) -> Vec<String> {
     literals
 }
 
-struct MatrixEntry {
-    target: String,
-    artifact: String,
-    ext: String,
-    experimental: bool,
-}
-
-/// Parses the `build` job's `matrix.include` block of the release workflow
-/// into its entries, keyed by the fields this registry mirrors. Other jobs
-/// carry include blocks of their own (the per-target plugin smoke runs one
-/// leg per archive), so the parser scopes itself to the job that produces
-/// the archives.
-fn release_matrix_entries(workflow: &str) -> Vec<MatrixEntry> {
-    let lines: Vec<&str> = workflow.lines().collect();
-    let build_index = lines
-        .iter()
-        .position(|line| *line == "  build:")
-        .expect("release workflow has no top-level build job");
-    let build_end = lines
-        .iter()
-        .enumerate()
-        .skip(build_index + 1)
-        .find(|(_, line)| {
-            let trimmed = line.trim();
-            !trimmed.is_empty() && !trimmed.starts_with('#') && indent_of(line) <= 2
-        })
-        .map(|(index, _)| index)
-        .unwrap_or(lines.len());
-    let include_lines: Vec<usize> = (build_index..build_end)
-        .filter(|index| lines[*index].trim() == "include:")
-        .collect();
-    assert_eq!(
-        include_lines.len(),
-        1,
-        "expected exactly one matrix include block in the release build job"
-    );
-    let include_index = include_lines[0];
-    let include_indent = indent_of(lines[include_index]);
-
-    let mut raw_entries: Vec<Vec<(String, String)>> = Vec::new();
-    for line in &lines[include_index + 1..] {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if indent_of(line) <= include_indent {
-            break;
-        }
-        let key_value = match trimmed.strip_prefix("- ") {
-            Some(rest) => {
-                raw_entries.push(Vec::new());
-                rest
-            }
-            None => trimmed,
-        };
-        let (key, value) = key_value
-            .split_once(':')
-            .unwrap_or_else(|| panic!("matrix line without key: value form: {trimmed}"));
-        raw_entries
-            .last_mut()
-            .expect("matrix key encountered before the first `- ` entry")
-            .push((key.trim().to_string(), value.trim().to_string()));
-    }
-    assert!(
-        !raw_entries.is_empty(),
-        "release matrix include block is empty"
-    );
-
-    raw_entries
-        .into_iter()
-        .map(|fields| {
-            let get = |name: &str| {
-                fields
-                    .iter()
-                    .find(|(key, _)| key == name)
-                    .map(|(_, value)| value.clone())
-                    .unwrap_or_else(|| panic!("matrix entry missing `{name}`: {fields:?}"))
-            };
-            MatrixEntry {
-                target: get("target"),
-                artifact: get("artifact"),
-                ext: get("ext"),
-                experimental: fields
-                    .iter()
-                    .any(|(key, value)| key == "experimental" && value == "true"),
-            }
-        })
-        .collect()
-}
-
-/// Collects the quoted entries of the workflow's `required_assets=( ... )` list.
-fn required_asset_entries(workflow: &str) -> Vec<String> {
-    let mut entries = Vec::new();
-    let mut in_list = false;
-    for line in workflow.lines() {
-        let trimmed = line.trim();
-        if !in_list {
-            if trimmed == "required_assets=(" {
-                in_list = true;
-            }
-            continue;
-        }
-        if trimmed == ")" {
-            assert!(!entries.is_empty(), "required_assets list is empty");
-            return entries;
-        }
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        let entry = trimmed
-            .strip_prefix('"')
-            .and_then(|rest| rest.strip_suffix('"'))
-            .unwrap_or_else(|| panic!("required_assets entry is not a quoted literal: {trimmed}"));
-        entries.push(entry.to_string());
-    }
-    panic!("required_assets list not found or unterminated in the release workflow");
-}
-
 /// Extracts the body of the top-level `fn target_triple_for(` in update.rs,
 /// up to its closing `}` at column zero, and returns its `Some("...")`
 /// literals.
@@ -288,80 +156,6 @@ fn update_resolver_outputs(source: &str) -> BTreeSet<String> {
         "target_triple_for yielded no Some literals"
     );
     outputs
-}
-
-#[test]
-fn release_workflow_matrix_matches_registry_in_both_directions() {
-    let workflow = repo_file(".github/workflows/release-stable-manual.yml");
-    let entries = release_matrix_entries(&workflow);
-
-    let matrix_order: Vec<&str> = entries.iter().map(|entry| entry.target.as_str()).collect();
-    let registry_order: Vec<&str> = DIST_TARGETS.iter().map(|target| target.triple).collect();
-    assert_eq!(
-        matrix_order, registry_order,
-        "DIST_TARGETS must preserve release workflow matrix order"
-    );
-
-    let matrix_triples: BTreeSet<&str> = entries.iter().map(|e| e.target.as_str()).collect();
-    assert_eq!(
-        matrix_triples.len(),
-        entries.len(),
-        "duplicate target in the release matrix"
-    );
-    assert_eq!(
-        matrix_triples,
-        registry_triples(),
-        "release workflow matrix targets and DIST_TARGETS must be identical"
-    );
-
-    for entry in &entries {
-        let target = find_target(&entry.target)
-            .unwrap_or_else(|| panic!("matrix target {} is not registered", entry.target));
-        assert_eq!(
-            entry.artifact, target.binary_name,
-            "matrix artifact for {} disagrees with the registry binary name",
-            entry.target
-        );
-        assert_eq!(
-            entry.ext,
-            target.archive.extension(),
-            "matrix ext for {} disagrees with the registry archive kind",
-            entry.target
-        );
-        assert_eq!(
-            entry.experimental,
-            target.tier == ReleaseTier::Experimental,
-            "matrix experimental flag for {} disagrees with the registry tier",
-            entry.target
-        );
-    }
-}
-
-#[test]
-fn release_workflow_required_assets_match_required_targets() {
-    let workflow = repo_file(".github/workflows/release-stable-manual.yml");
-    let assets: BTreeSet<String> = required_asset_entries(&workflow).into_iter().collect();
-
-    for known in KNOWN_NON_TARGET_REQUIRED_ASSETS {
-        assert!(
-            assets.contains(*known),
-            "stale KNOWN_NON_TARGET_REQUIRED_ASSETS entry: {known} is no longer required"
-        );
-    }
-
-    let target_assets: BTreeSet<&str> = assets
-        .iter()
-        .map(String::as_str)
-        .filter(|asset| !KNOWN_NON_TARGET_REQUIRED_ASSETS.contains(asset))
-        .collect();
-    let expected: BTreeSet<String> = required_targets()
-        .map(|t| format!("zeroclaw-{}.{}", t.triple, t.archive.extension()))
-        .collect();
-    let expected: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
-    assert_eq!(
-        target_assets, expected,
-        "workflow required_assets target archives and registry Required targets must be identical"
-    );
 }
 
 #[test]
