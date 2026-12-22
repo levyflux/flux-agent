@@ -1,3 +1,20 @@
+flux-agent
+Copyright 2026 the flux-agent authors
+
+flux-agent is a modified version of ZeroClaw v0.9.1
+(https://github.com/zeroclaw-labs/zeroclaw, commit
+3dfe4a2932fcca1ba14b29137ecfdab5639ba048). It is an unofficial fork and is not
+affiliated with or endorsed by ZeroClaw Labs. Files changed by this fork are
+recorded in the repository commit history.
+
+Changes so far:
+  - README.md replaced; the upstream text is kept in README.upstream.md
+  - this section added to NOTICE
+
+The upstream NOTICE follows, unmodified.
+
+--------------------------------------------------------------------------------
+
 ZeroClaw
 Copyright 2025 ZeroClaw Labs
 
