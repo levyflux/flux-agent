@@ -15,6 +15,7 @@ pub const CORE_TOOL_NAMES: &[&str] = &[
     "memory_store",
     "memory_forget",
     "web_fetch",
+    "web_read",
     "git_operations",
 ];
 
@@ -39,7 +40,7 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
 #[serde(default, deny_unknown_fields)]
 pub struct BuiltinToolsConfig {
     /// Built-in selection: `"*"`, the default, is full (every compiled-in
-    /// built-in permitted by its config and policy); empty is minimal (eleven
+    /// built-in permitted by its config and policy); empty is minimal (twelve
     /// core tools). Named entries add tools to minimal and are redundant
     /// alongside `"*"`.
     pub optional: Vec<String>,

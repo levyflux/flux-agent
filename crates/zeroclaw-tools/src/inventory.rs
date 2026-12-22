@@ -171,6 +171,11 @@ pub const BUILTIN_TOOLS: &[BuiltinToolSpec] = &[
         tier: ToolTier::Core,
         compilation: BuiltinToolCompilation::Always,
     },
+    BuiltinToolSpec {
+        name: "web_read",
+        tier: ToolTier::Core,
+        compilation: BuiltinToolCompilation::Always,
+    },
     // Tier 2: host-coupled. Scheduling.
     BuiltinToolSpec {
         name: "cron_add",
@@ -634,7 +639,7 @@ pub fn reserved_builtin_tool_names(config: &Config) -> std::collections::BTreeSe
             "browser" => config.browser.automation_enabled,
             "browser_delegate" => config.browser_delegate.enabled,
             "http_request" => config.http_request.enabled,
-            "web_fetch" => config.web_fetch.enabled,
+            "web_fetch" | "web_read" => config.web_fetch.enabled,
             "text_browser" => config.text_browser.enabled,
             "security_ops" => config.security_ops.enabled,
             "a2a_discover" | "a2a_send" | "a2a_get_task" | "a2a_cancel" => {
@@ -842,6 +847,7 @@ mod tests {
             "memory_recall",
             "memory_forget",
             "web_fetch",
+            "web_read",
         ]);
         assert_eq!(
             core, expected,

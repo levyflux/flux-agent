@@ -45,6 +45,7 @@ pub mod spawn_subagent;
 mod subprocess_memory;
 pub mod todo_write;
 pub(crate) mod undeclared_arguments;
+mod web_reading;
 pub use zeroclaw_tools::verifiable_intent_tool as verifiable_intent;
 
 // Tool types from zeroclaw-tools (direct imports, no shims)
@@ -2692,6 +2693,24 @@ fn all_tools_with_runtime_on_thread(
         }
     }
 
+    // One reading entry point over web_fetch and the browser (flux-agent).
+    if web_fetch_config.enabled {
+        match web_reading::web_read_tool(security, web_fetch_config, _browser_config, root_config) {
+            Ok(tool) => {
+                tool_arcs.push(Arc::new(RateLimitedTool::new(tool, security.clone())));
+            }
+            Err(e) => {
+                ::zeroclaw_log::record!(
+                    WARN,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                        .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                        .with_attrs(::serde_json::json!({"error": format!("{}", e)})),
+                    "web_read: failed to construct tool, skipping registration"
+                );
+            }
+        }
+    }
+
     // Text browser tool (headless text-based browser rendering)
     #[cfg(feature = "tools-external")]
     if root_config.text_browser.enabled && select_tool!("text_browser") {
@@ -4292,7 +4311,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn minimal_assembly_exposes_eleven_and_does_not_open_optional_database() {
+    async fn minimal_assembly_exposes_twelve_and_does_not_open_optional_database() {
         use crate::tools::scoped::{ScopedAssembly, ScopedToolRegistry};
         let tmp = TempDir::new().unwrap();
         let mut config = Config {
@@ -4377,7 +4396,7 @@ mod tests {
             .collect();
         core.sort();
         assert_eq!(names, core);
-        assert_eq!(names.len(), 11);
+        assert_eq!(names.len(), 12);
     }
 
     fn test_config(tmp: &TempDir) -> Config {

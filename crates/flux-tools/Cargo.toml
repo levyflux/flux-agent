@@ -1,0 +1,25 @@
+[package]
+name = "flux-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "flux-agent tool layer: one web reading entry point over pluggable page sources, and named tool sets."
+publish = false
+
+[dependencies]
+zeroclaw-api.workspace = true
+anyhow = "1.0"
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+hex = "0.4"
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+sha2 = "0.10"
+tokio = { version = "1.50", default-features = false, features = ["sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1.50", default-features = false, features = ["macros", "rt-multi-thread", "time", "test-util"] }
+zeroclaw-config = { workspace = true, default-features = false }
+zeroclaw-tools.workspace = true

@@ -23,7 +23,7 @@ The shared tool implementations live primarily under `crates/zeroclaw-tools/`.
 ## Default model-visible selection
 
 The canonical minimal selection is `CORE_TOOL_NAMES` in
-`crates/zeroclaw-config/src/builtin_tools.rs`: eleven built-ins, narrowed by
+`crates/zeroclaw-config/src/builtin_tools.rs`: twelve built-ins, narrowed by
 existing agent and caller policy. The default, `[tools].optional = ["*"]`, is
 full; under minimal, additional built-ins must be named in `[tools].optional`
 before construction. See [Minimal and full tools](../tools/overview.md#minimal-and-full-tools)
@@ -194,6 +194,7 @@ installed.
 | `memory_recall` | The read path of long-term memory. |
 | `memory_forget` | The delete path, so wrong or unwanted memories can be removed. |
 | `web_fetch` | The minimal network capability: one page, returned as plain text. |
+| `web_read` | flux-agent: one page as citable text, over HTTP or, when `[browser] automation_enabled` is on, an isolated browser session. Follows `[web_fetch].enabled`. |
 
 `web_fetch` stays gated by `[web_fetch].enabled`, which defaults to true.
 

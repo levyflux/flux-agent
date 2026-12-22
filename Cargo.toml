@@ -25,6 +25,7 @@ members = [
   "crates/zeroclaw-memory",
   "crates/zeroclaw-channels",
   "crates/zeroclaw-tools",
+  "crates/flux-tools",
   "crates/zeroclaw-sop-graph",
   "crates/zeroclaw-runtime",
   "crates/zeroclaw-eval",
@@ -86,6 +87,7 @@ zeroclaw-providers = { path = "crates/zeroclaw-providers", version = "0.9.1" }
 zeroclaw-memory = { path = "crates/zeroclaw-memory", version = "0.9.1" }
 zeroclaw-channels = { path = "crates/zeroclaw-channels", version = "0.9.1", default-features = false }
 zeroclaw-tools = { path = "crates/zeroclaw-tools", version = "0.9.1" }
+flux-tools = { path = "crates/flux-tools", version = "0.9.1" }
 zeroclaw-sop-graph = { path = "crates/zeroclaw-sop-graph", version = "0.9.1", default-features = false }
 zeroclaw-runtime = { path = "crates/zeroclaw-runtime", version = "0.9.1", default-features = false }
 zeroclaw-eval = { path = "crates/zeroclaw-eval", version = "0.9.1" }
@@ -282,6 +284,7 @@ libc = "0.2"
 release_distributions = ["dist"]
 non_row_features = [
     "default",
+    "flux-channels",
     "default-channels",
     "channels-full",
     "tools-saas",
@@ -352,7 +355,8 @@ armv7-unknown-linux-gnueabihf = ["observability-prometheus", "plugins-wasm-crane
 [features]
 default = [
     "agent-runtime",
-    "default-channels",
+    "flux-channels",
+    "tools-external",
     "acp-bridge",
     "gateway",
     "observability-prometheus",
@@ -378,7 +382,13 @@ agent-runtime = [
     "dep:semver",
 ]
 
-# Lean channel bundle included in `default`. These channels cover local/editor
+# flux-agent's channels, included in `default`. Upstream's bundles below stay
+# available as opt-in features.
+flux-channels = [
+    "channel-acp-server", "channel-webhook", "channel-telegram", "channel-lark",
+]
+
+# Upstream lean channel bundle, no longer in `default`. These channels cover local/editor
 # ACP, gateway/webhook ingress, and common first-run external chat/email paths.
 default-channels = [
     "channel-acp-server", "channel-webhook",

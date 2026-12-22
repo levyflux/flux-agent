@@ -273,6 +273,7 @@ fn full_chat_fixture_names() -> BTreeSet<String> {
         "shell",
         "spawn_subagent",
         "web_fetch",
+        "web_read",
     ]
     .into_iter()
     .map(str::to_string)
@@ -293,7 +294,7 @@ fn full_chat_fixture_names() -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn minimal_acp_catalog_is_eight_without_optional_preparation() {
+async fn minimal_acp_catalog_is_nine_without_optional_preparation() {
     let tmp = TempDir::new().unwrap();
     let mut config = fixture(&tmp);
     config.tools.optional = Vec::new();
@@ -304,7 +305,7 @@ async fn minimal_acp_catalog_is_eight_without_optional_preparation() {
         .map(|name| (*name).to_string())
         .collect();
     assert_eq!(names(&assembled), expected);
-    assert_eq!(assembled.registry.len(), 8);
+    assert_eq!(assembled.registry.len(), 9);
     assert!(!config.data_dir.exists());
 }
 

@@ -3494,6 +3494,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "flux-tools"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+ "zeroclaw-api",
+ "zeroclaw-config",
+ "zeroclaw-tools",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14628,6 +14646,7 @@ dependencies = [
  "directories",
  "encoding_rs",
  "filetime",
+ "flux-tools",
  "futures-util",
  "glob",
  "hex",
