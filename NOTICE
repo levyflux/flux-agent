@@ -19,6 +19,9 @@ Changes so far:
   - a risk profile setting, fallback_model_tools, limits which tools run after
     a fallback model has answered
   - examples/two-agents.toml added
+  - a fingerprint-browser backend for `web_read` (`[browser.fingerprint]`),
+    which drives Camoucat, Chrome through Patchright, or CloakBrowser through
+    a read-only sidecar
 
 The upstream NOTICE follows, unmodified.
 

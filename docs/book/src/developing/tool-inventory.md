@@ -194,7 +194,7 @@ installed.
 | `memory_recall` | The read path of long-term memory. |
 | `memory_forget` | The delete path, so wrong or unwanted memories can be removed. |
 | `web_fetch` | The minimal network capability: one page, returned as plain text. |
-| `web_read` | flux-agent: one page as citable text, over HTTP or, when `[browser] automation_enabled` is on, an isolated browser session. Follows `[web_fetch].enabled`. |
+| `web_read` | flux-agent: one page as citable text, over HTTP or, when `[browser] automation_enabled` or `[browser.fingerprint] enabled` is on, an isolated browser session. Follows `[web_fetch].enabled`. |
 
 `web_fetch` stays gated by `[web_fetch].enabled`, which defaults to true.
 

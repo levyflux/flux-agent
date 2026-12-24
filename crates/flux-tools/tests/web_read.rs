@@ -76,6 +76,15 @@ fn browser_page(url: &str, title: &str, text: &str) -> Arc<Scripted> {
 }
 
 fn reader(fetch: &Arc<Scripted>, browser: Option<&Arc<Scripted>>, hosts: &[&str]) -> WebReader {
+    reader_with_fallback(fetch, browser, hosts, false)
+}
+
+fn reader_with_fallback(
+    fetch: &Arc<Scripted>,
+    browser: Option<&Arc<Scripted>>,
+    hosts: &[&str],
+    escalate_on_block: bool,
+) -> WebReader {
     let browser = browser.map(|tool| {
         let hosts = hosts.iter().map(|host| host.to_string()).collect();
         Arc::new(BrowserSource::new(tool.clone(), hosts)) as Arc<dyn flux_tools::PageSource>
@@ -85,6 +94,7 @@ fn reader(fetch: &Arc<Scripted>, browser: Option<&Arc<Scripted>>, hosts: &[&str]
         browser,
         Duration::from_secs(60),
     )
+    .escalate_on_block(escalate_on_block)
 }
 
 fn url(raw: &str) -> Url {
@@ -154,6 +164,140 @@ async fn a_bot_check_is_a_block_in_either_source() {
         .read(&url(PAGE), Render::Always)
         .await;
     assert!(matches!(got, Err(ReadError::Blocked(_))));
+}
+
+#[tokio::test]
+async fn a_refused_plain_read_may_be_retried_in_the_browser() {
+    let fetch = Scripted::new(&[("fetch", Err("HTTP 403 Forbidden"))]);
+    let browser = browser_page(PAGE, "Score", "Final score 2-1");
+    let (source, page) = reader_with_fallback(&fetch, Some(&browser), &["*"], true)
+        .read(&url(PAGE), Render::Auto)
+        .await
+        .unwrap();
+    assert_eq!(source, SourceKind::Browser);
+    assert_eq!(page.text, "Final score 2-1");
+    assert_eq!(
+        browser.calls(),
+        ["open", "get_url", "get_title", "get_text"]
+    );
+}
+
+#[tokio::test]
+async fn escalation_changes_nothing_without_a_browser_or_an_opt_in() {
+    let fetch = Scripted::new(&[("fetch", Err("HTTP 403 Forbidden"))]);
+    let browser = browser_page(PAGE, "t", "x");
+
+    let got = reader_with_fallback(&fetch, Some(&browser), &["*"], false)
+        .read(&url(PAGE), Render::Auto)
+        .await;
+    assert!(matches!(got, Err(ReadError::Blocked(_))));
+    assert!(browser.calls().is_empty());
+
+    let got = reader_with_fallback(&fetch, None, &[], true)
+        .read(&url(PAGE), Render::Auto)
+        .await;
+    assert!(matches!(got, Err(ReadError::Blocked(_))));
+}
+
+#[tokio::test]
+async fn a_rate_limit_is_never_escalated() {
+    let fetch = Scripted::new(&[("fetch", Err("HTTP 429 Too Many Requests"))]);
+    let browser = browser_page(PAGE, "t", "x");
+    let got = reader_with_fallback(&fetch, Some(&browser), &["*"], true)
+        .read(&url(PAGE), Render::Auto)
+        .await;
+    assert!(matches!(got, Err(ReadError::RateLimited(_))));
+    assert!(browser.calls().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_that_refuses_the_browser_too_is_paused() {
+    let fetch = Scripted::new(&[("fetch", Err("HTTP 403 Forbidden"))]);
+    let browser = browser_page(PAGE, "Just a moment...", "Checking your browser");
+    let reader = reader_with_fallback(&fetch, Some(&browser), &["*"], true);
+
+    assert!(matches!(
+        reader.read(&url(PAGE), Render::Auto).await,
+        Err(ReadError::Blocked(_))
+    ));
+    assert_eq!(fetch.calls().len(), 1);
+    assert_eq!(browser.calls().len(), 4);
+
+    // The cooldown covers the host, whichever source refused it.
+    let other = url("https://EXAMPLE.com/other");
+    assert!(reader.read(&other, Render::Auto).await.is_err());
+    assert!(reader.read(&other, Render::Always).await.is_err());
+    assert_eq!(fetch.calls().len(), 1);
+    assert_eq!(browser.calls().len(), 4);
+}
+
+#[tokio::test]
+async fn the_tool_says_when_a_refusal_is_retried_in_the_browser() {
+    let fetch = Scripted::new(&[("fetch", Ok("abc"))]);
+    let plain = WebReadTool::new(reader(&fetch, None, &[]));
+    assert!(!plain.description().contains("refuses a plain request"));
+    let escalating = WebReadTool::new(reader_with_fallback(&fetch, None, &[], true));
+    assert!(escalating.description().contains("refuses a plain request"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_that_needed_the_browser_skips_plain_http_next_time() {
+    let fetch = Scripted::new(&[("fetch", Ok("Please enable JavaScript to continue"))]);
+    let browser = browser_page(PAGE, "Score", "Final score 2-1");
+    let reader = reader(&fetch, Some(&browser), &["*"]);
+
+    assert!(reader.read(&url(PAGE), Render::Auto).await.is_ok());
+    assert_eq!(fetch.calls().len(), 1);
+
+    // The host is remembered: the next read asks the browser only.
+    assert!(
+        reader
+            .read(&url("https://example.com/other"), Render::Auto)
+            .await
+            .is_ok()
+    );
+    assert_eq!(fetch.calls().len(), 1);
+    assert_eq!(browser.calls().len(), 8);
+
+    // Another host still starts with plain HTTP.
+    let _ = reader
+        .read(&url("https://example.org/"), Render::Auto)
+        .await;
+    assert_eq!(fetch.calls().len(), 2);
+
+    // The memory expires with the cooldown.
+    tokio::time::advance(Duration::from_secs(61)).await;
+    assert!(reader.read(&url(PAGE), Render::Auto).await.is_ok());
+    assert_eq!(fetch.calls().len(), 3);
+}
+
+#[tokio::test]
+async fn a_refused_host_is_asked_in_the_browser_first_next_time() {
+    let fetch = Scripted::new(&[("fetch", Err("HTTP 403 Forbidden"))]);
+    let browser = browser_page(PAGE, "Score", "Final score 2-1");
+    let reader = reader_with_fallback(&fetch, Some(&browser), &["*"], true);
+
+    assert!(reader.read(&url(PAGE), Render::Auto).await.is_ok());
+    assert!(reader.read(&url(PAGE), Render::Auto).await.is_ok());
+    assert_eq!(
+        fetch.calls().len(),
+        1,
+        "the refused host is not asked again"
+    );
+}
+
+#[tokio::test]
+async fn plain_http_only_reads_never_reach_the_browser_or_its_memory() {
+    let fetch = Scripted::new(&[("fetch", Ok("Please enable JavaScript to continue"))]);
+    let browser = browser_page(PAGE, "t", "x");
+    let reader = reader(&fetch, Some(&browser), &["*"]);
+
+    for _ in 0..2 {
+        let got = reader.read(&url(PAGE), Render::Never).await;
+        assert_eq!(got.unwrap_err(), ReadError::NeedsBrowser);
+    }
+    assert_eq!(fetch.calls().len(), 2);
+    assert!(browser.calls().is_empty());
 }
 
 #[tokio::test]

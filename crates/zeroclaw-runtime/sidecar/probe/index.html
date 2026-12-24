@@ -1,0 +1,365 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>fingerprint probe</title></head>
+<body>
+<script>
+const P = {};
+const tasks = [];
+window.addEventListener('error', (e) => { window.__probe_error = String(e.message); });
+window.addEventListener('unhandledrejection', (e) => { window.__probe_error = String(e.reason); });
+const safe = (name, fn) => {
+  tasks.push((async () => {
+    try {
+      // One API that never settles must not stall the whole probe.
+      P[name] = await Promise.race([
+        Promise.resolve(fn()),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 8000)),
+      ]);
+    } catch (e) { P[name] = { __error: String((e && e.message) || e) }; }
+  })());
+};
+const hashBytes = (bytes) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+};
+const strHash = (s) => hashBytes(new TextEncoder().encode(s));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+safe('navigator', () => {
+  const n = navigator;
+  return {
+    userAgent: n.userAgent, appVersion: n.appVersion, platform: n.platform, vendor: n.vendor,
+    product: n.product, productSub: n.productSub, language: n.language, languages: [...(n.languages || [])],
+    hardwareConcurrency: n.hardwareConcurrency, deviceMemory: n.deviceMemory, maxTouchPoints: n.maxTouchPoints,
+    webdriver: n.webdriver, pdfViewerEnabled: n.pdfViewerEnabled, cookieEnabled: n.cookieEnabled,
+    doNotTrack: n.doNotTrack, onLine: n.onLine, globalPrivacyControl: n.globalPrivacyControl,
+    plugins: [...n.plugins].map((p) => `${p.name}|${p.filename}|${p.description}|${p.length}`),
+    mimeTypes: [...n.mimeTypes].map((m) => m.type),
+    webkitGetAsEntry: typeof n.webkitGetAsEntry, javaEnabled: n.javaEnabled(),
+    userAgentData: n.userAgentData ? {
+      brands: n.userAgentData.brands, mobile: n.userAgentData.mobile, platform: n.userAgentData.platform,
+    } : null,
+  };
+});
+
+safe('userAgentDataHigh', async () => {
+  if (!navigator.userAgentData) return null;
+  return await navigator.userAgentData.getHighEntropyValues([
+    'architecture', 'bitness', 'fullVersionList', 'model', 'platformVersion', 'uaFullVersion', 'formFactors',
+  ]);
+});
+
+safe('screen', () => ({
+  width: screen.width, height: screen.height, availWidth: screen.availWidth, availHeight: screen.availHeight,
+  colorDepth: screen.colorDepth, pixelDepth: screen.pixelDepth,
+  orientation: screen.orientation ? { type: screen.orientation.type, angle: screen.orientation.angle } : null,
+  innerWidth: innerWidth, innerHeight: innerHeight, outerWidth: outerWidth, outerHeight: outerHeight,
+  screenX: screenX, screenY: screenY, devicePixelRatio: devicePixelRatio,
+  visualViewport: { width: visualViewport.width, height: visualViewport.height, scale: visualViewport.scale },
+}));
+
+safe('intl', () => {
+  const o = Intl.DateTimeFormat().resolvedOptions();
+  return {
+    timeZone: o.timeZone, locale: o.locale, calendar: o.calendar, numberingSystem: o.numberingSystem,
+    hourCycle: o.hourCycle, tzOffsetMinutes: new Date().getTimezoneOffset(), dateString: new Date().toString(),
+    collatorLocale: Intl.Collator().resolvedOptions().locale,
+    numberFormatLocale: Intl.NumberFormat().resolvedOptions().locale,
+  };
+});
+
+function glDump(gl) {
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const params = {};
+  const names = [
+    'VERSION', 'SHADING_LANGUAGE_VERSION', 'VENDOR', 'RENDERER', 'MAX_TEXTURE_SIZE', 'MAX_CUBE_MAP_TEXTURE_SIZE',
+    'MAX_RENDERBUFFER_SIZE', 'MAX_VIEWPORT_DIMS', 'MAX_VERTEX_ATTRIBS', 'MAX_VERTEX_UNIFORM_VECTORS',
+    'MAX_VARYING_VECTORS', 'MAX_FRAGMENT_UNIFORM_VECTORS', 'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+    'MAX_TEXTURE_IMAGE_UNITS', 'ALIASED_LINE_WIDTH_RANGE', 'ALIASED_POINT_SIZE_RANGE',
+    'IMPLEMENTATION_COLOR_READ_FORMAT', 'IMPLEMENTATION_COLOR_READ_TYPE', 'MAX_SAMPLES',
+  ];
+  for (const n of names) {
+    try {
+      const v = gl.getParameter(gl[n]);
+      params[n] = ArrayBuffer.isView(v) ? [...v] : v;
+    } catch (e) { params[n] = '__error'; }
+  }
+  if (gl.MAX_DRAW_BUFFERS) { try { params.MAX_DRAW_BUFFERS = gl.getParameter(gl.MAX_DRAW_BUFFERS); } catch (e) {} }
+  if (gl.MAX_COLOR_ATTACHMENTS) { try { params.MAX_COLOR_ATTACHMENTS = gl.getParameter(gl.MAX_COLOR_ATTACHMENTS); } catch (e) {} }
+  const precision = {};
+  for (const [kind, name] of [['VERTEX_SHADER', 'vertex'], ['FRAGMENT_SHADER', 'fragment']]) {
+    for (const p of ['HIGH_FLOAT', 'MEDIUM_FLOAT', 'LOW_FLOAT', 'HIGH_INT', 'MEDIUM_INT', 'LOW_INT']) {
+      try {
+        const f = gl.getShaderPrecisionFormat(gl[kind], gl[p]);
+        precision[`${name}.${p}`] = [f.rangeMin, f.rangeMax, f.precision];
+      } catch (e) { precision[`${name}.${p}`] = '__error'; }
+    }
+  }
+  const internal = {};
+  try {
+    internal.RGBA8_SAMPLES = [...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES)];
+  } catch (e) { internal.RGBA8_SAMPLES = '__error'; }
+  try {
+    internal.RGB8_SAMPLES = [...gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGB8, gl.SAMPLES)];
+  } catch (e) { internal.RGB8_SAMPLES = '__error'; }
+  let translated = null;
+  try {
+    const sh = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(sh, '#define X 1\nvoid main(){gl_FragColor=vec4(1.0);}');
+    gl.compileShader(sh);
+    translated = gl.getExtension('WEBGL_debug_shaders') ? gl.getTranslatedShaderSource(sh) : null;
+  } catch (e) { translated = '__error'; }
+  return {
+    unmaskedVendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : null,
+    unmaskedRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+    params, precision, internal,
+    extensions: (gl.getSupportedExtensions() || []).slice().sort(),
+    contextAttributes: gl.getContextAttributes(),
+    translatedShaderHash: translated == null ? null : strHash(translated),
+    drawingBufferWidth: gl.drawingBufferWidth, drawingBufferHeight: gl.drawingBufferHeight,
+  };
+}
+
+safe('webgl', () => {
+  const c = document.createElement('canvas'); c.width = 300; c.height = 150;
+  const out = {};
+  const gl2 = c.getContext('webgl2');
+  out.webgl2 = gl2 ? glDump(gl2) : null;
+  const c2 = document.createElement('canvas'); c2.width = 300; c2.height = 150;
+  const gl1 = c2.getContext('webgl');
+  out.webgl1 = gl1 ? glDump(gl1) : null;
+  return out;
+});
+
+safe('canvas2d', () => {
+  const c = document.createElement('canvas'); c.width = 400; c.height = 200;
+  const ctx = c.getContext('2d');
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#f60'; ctx.fillRect(10, 10, 100, 60);
+  ctx.fillStyle = '#069'; ctx.font = '24px Arial, sans-serif';
+  ctx.fillText('Cwm fjordbank glyphs vext quiz \u{1F600}', 12, 100);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = 'rgba(255,0,255,0.6)'; ctx.beginPath(); ctx.arc(200, 80, 60, 0, Math.PI * 2); ctx.fill();
+  const dataUrl = c.toDataURL();
+  const img = ctx.getImageData(0, 0, c.width, c.height).data;
+  ctx.font = '72px Arial, sans-serif';
+  const m = ctx.measureText('mmmmmmmmmmlli');
+  return {
+    dataUrlHash: strHash(dataUrl), imageDataHash: hashBytes(img),
+    measure: {
+      width: m.width, actualBoundingBoxAscent: m.actualBoundingBoxAscent,
+      actualBoundingBoxDescent: m.actualBoundingBoxDescent, actualBoundingBoxLeft: m.actualBoundingBoxLeft,
+      actualBoundingBoxRight: m.actualBoundingBoxRight, fontBoundingBoxAscent: m.fontBoundingBoxAscent,
+      fontBoundingBoxDescent: m.fontBoundingBoxDescent,
+    },
+    contextAttributes: ctx.getContextAttributes(),
+    filters: typeof ctx.filter === 'string' ? ctx.filter : null,
+  };
+});
+
+safe('audio', async () => {
+  const out = {};
+  try {
+    const off = new OfflineAudioContext(1, 4500, 44100);
+    const osc = off.createOscillator(); osc.type = 'triangle'; osc.frequency.value = 10000;
+    const comp = off.createDynamicsCompressor();
+    osc.connect(comp); comp.connect(off.destination); osc.start(0);
+    const buf = await off.startRendering();
+    out.offlineHash = hashBytes(new Uint8Array(buf.getChannelData(0).buffer));
+    out.offlineLength = buf.length; out.sampleRate = buf.sampleRate;
+  } catch (e) { out.offlineError = String(e); }
+  try {
+    const ac = new AudioContext();
+    out.sampleRate = ac.sampleRate; out.baseLatency = ac.baseLatency; out.outputLatency = ac.outputLatency;
+    out.maxChannelCount = ac.destination.maxChannelCount; out.channelCount = ac.destination.channelCount;
+    out.state = ac.state; out.numberOfInputs = ac.destination.numberOfInputs;
+    await ac.close();
+  } catch (e) { out.contextError = String(e); }
+  return out;
+});
+
+safe('speechVoices', async () => {
+  if (!window.speechSynthesis) return null;
+  const read = () => speechSynthesis.getVoices().map((v) => `${v.name}|${v.lang}|${v.localService}|${v.default}`);
+  let voices = read();
+  if (!voices.length) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1500);
+      speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(timer); resolve(); }, { once: true });
+    });
+    voices = read();
+  }
+  return { count: voices.length, sample: voices.slice(0, 12), langs: [...new Set(voices.map((v) => v.split('|')[1]))].sort() };
+});
+
+safe('fonts', () => {
+  const probe = 'mmmmmmmmmmlli WWWWW 0123456789 \u4e2d\u6587';
+  const c = document.createElement('canvas'); const ctx = c.getContext('2d');
+  const bases = ['monospace', 'sans-serif', 'serif'];
+  const measure = (font) => { ctx.font = `72px ${font}`; return ctx.measureText(probe).width; };
+  const baseWidths = Object.fromEntries(bases.map((b) => [b, measure(b)]));
+  const candidates = [
+    'Arial', 'Arial Black', 'Avenir', 'Avenir Next', 'Calibri', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas',
+    'Courier', 'Courier New', 'DejaVu Sans', 'Georgia', 'Helvetica', 'Helvetica Neue', 'Hiragino Sans GB',
+    'Impact', 'Liberation Sans', 'Lucida Console', 'Lucida Grande', 'Lucida Sans Unicode', 'Menlo', 'Microsoft Sans Serif',
+    'Microsoft YaHei', 'Monaco', 'Noto Sans', 'Palatino', 'PingFang SC', 'Roboto', 'SF Mono', 'SF Pro', 'Segoe UI',
+    'SimSun', 'Tahoma', 'Times', 'Times New Roman', 'Trebuchet MS', 'Ubuntu', 'Verdana', 'Yu Gothic', 'system-ui',
+    '-apple-system', 'BlinkMacSystemFont',
+  ];
+  const available = [];
+  for (const f of candidates) {
+    const hit = bases.some((b) => measure(`"${f}", ${b}`) !== baseWidths[b]);
+    if (hit) available.push(f);
+  }
+  return { baseWidths, available };
+});
+
+safe('webrtc', async () => {
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  const candidates = [];
+  let done = false;
+  let sdp = '';
+  const finish = () => {
+    if (done) return;
+    done = true;
+    try { sdp = (pc.localDescription && pc.localDescription.sdp) || sdp; } catch (e) {}
+    try { pc.close(); } catch (e) {}
+  };
+  // Listen before setLocalDescription: candidates can arrive during it.
+  pc.onicecandidate = (e) => { if (e.candidate) candidates.push(e.candidate.candidate); else finish(); };
+  pc.createDataChannel('probe');
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  const started = Date.now();
+  while (!done && Date.now() - started < 3500) await sleep(100);
+  try { sdp = sdp || (pc.localDescription && pc.localDescription.sdp) || ''; } catch (e) {}
+  return {
+    candidates,
+    sdpConnectionLines: sdp.split('\n').filter((l) => l.startsWith('c=')),
+    sdpFingerprintLines: sdp.split('\n').filter((l) => l.startsWith('a=fingerprint:')),
+    sdpCandidateCount: sdp.split('\n').filter((l) => l.startsWith('a=candidate:')).length,
+    sdpSetup: sdp.split('\n').filter((l) => l.startsWith('a=setup:')),
+  };
+});
+
+safe('permissions', async () => {
+  const names = ['notifications', 'geolocation', 'camera', 'microphone', 'midi', 'clipboard-read', 'accelerometer',
+    'gyroscope', 'magnetometer', 'local-fonts', 'background-sync', 'persistent-storage', 'screen-wake-lock',
+    'window-management', 'display-capture'];
+  const out = {};
+  for (const name of names) {
+    try { out[name] = (await navigator.permissions.query({ name })).state; } catch (e) { out[name] = '__unsupported'; }
+  }
+  out.notificationPermission = typeof Notification !== 'undefined' ? Notification.permission : null;
+  return out;
+});
+
+safe('mediaDevices', async () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return null;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const kinds = {};
+  for (const d of devices) {
+    kinds[d.kind] = (kinds[d.kind] || 0) + 1;
+  }
+  return {
+    count: devices.length, kinds,
+    labelled: devices.filter((d) => d.label).length,
+    idLengths: [...new Set(devices.map((d) => d.deviceId.length))].sort(),
+    sample: devices.slice(0, 4).map((d) => `${d.kind}|${d.label ? 'label' : 'nolabel'}|${d.deviceId.length}`),
+  };
+});
+
+safe('storage', async () => {
+  const out = {};
+  if (navigator.storage && navigator.storage.estimate) {
+    const est = await navigator.storage.estimate();
+    out.quota = est.quota; out.usage = est.usage; out.usageDetails = est.usageDetails || null;
+  }
+  if (navigator.storage && navigator.storage.persisted) out.persisted = await navigator.storage.persisted();
+  return out;
+});
+
+safe('battery', async () => {
+  if (!navigator.getBattery) return null;
+  const b = await navigator.getBattery();
+  return { charging: b.charging, chargingTime: b.chargingTime, dischargingTime: b.dischargingTime, level: b.level };
+});
+
+safe('connection', () => {
+  const c = navigator.connection;
+  if (!c) return null;
+  return { effectiveType: c.effectiveType, rtt: c.rtt, downlink: c.downlink, saveData: c.saveData, type: c.type };
+});
+
+safe('mediaQueries', () => {
+  const queries = ['prefers-color-scheme: dark', 'prefers-color-scheme: light', 'prefers-reduced-motion: reduce',
+    'prefers-contrast: more', 'prefers-reduced-transparency: reduce', 'color-gamut: p3', 'color-gamut: srgb',
+    'pointer: fine', 'pointer: coarse', 'hover: hover', 'any-pointer: fine', 'any-hover: hover', 'display-mode: browser',
+    'forced-colors: none', 'monochrome', 'inverted-colors: none', 'any-pointer: coarse'];
+  const out = {};
+  for (const q of queries) out[q] = matchMedia(`(${q})`).matches;
+  return out;
+});
+
+safe('systemColors', () => {
+  const keywords = ['AccentColor', 'AccentColorText', 'ActiveText', 'ButtonFace', 'ButtonText', 'Canvas', 'CanvasText',
+    'Field', 'FieldText', 'GrayText', 'Highlight', 'HighlightText', 'LinkText', 'Mark', 'MarkText', 'SelectedItem',
+    'SelectedItemText', 'VisitedText'];
+  const el = document.createElement('span');
+  document.body.appendChild(el);
+  const out = {};
+  for (const k of keywords) { el.style.color = k; out[k] = getComputedStyle(el).color; }
+  el.remove();
+  return out;
+});
+
+safe('automation', () => {
+  const out = {};
+  out.webdriver = navigator.webdriver;
+  out.webdriverInNavigator = 'webdriver' in navigator;
+  const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver');
+  out.webdriverDescriptor = d ? { hasGet: typeof d.get === 'function', getToString: d.get ? Function.prototype.toString.call(d.get).slice(0, 80) : null, configurable: d.configurable, enumerable: d.enumerable } : null;
+  out.chromeKeys = window.chrome ? Object.keys(window.chrome).sort() : null;
+  out.chromeRuntime = !!(window.chrome && window.chrome.runtime);
+  out.chromeCsi = typeof (window.chrome && window.chrome.csi);
+  out.chromeLoadTimes = typeof (window.chrome && window.chrome.loadTimes);
+  out.chromeApp = window.chrome && window.chrome.app ? Object.keys(window.chrome.app).sort() : null;
+  out.suspiciousGlobals = Object.keys(window).filter((k) => /^(cdc_|__webdriver|__selenium|__driver|__playwright|__pw|_phantom|callPhantom)/i.test(k));
+  out.htmlAttributes = document.documentElement.getAttributeNames();
+  out.permissionsQueryToString = Function.prototype.toString.call(navigator.permissions.query).slice(0, 60);
+  out.errorStackHead = (new Error('probe').stack || '').split('\n').slice(0, 3);
+  out.notificationPermission = typeof Notification !== 'undefined' ? Notification.permission : null;
+  out.availEqualsScreen = screen.availWidth === screen.width && screen.availHeight === screen.height;
+  out.windowDelta = { w: outerWidth - innerWidth, h: outerHeight - innerHeight };
+  out.headlessInUA = /Headless/i.test(navigator.userAgent);
+  out.hasFocus = document.hasFocus();
+  out.visibilityState = document.visibilityState;
+  out.languagesVsLocale = { languages: (navigator.languages || []).join(','), intlLocale: Intl.DateTimeFormat().resolvedOptions().locale };
+  return out;
+});
+
+safe('performance', () => {
+  const out = {};
+  let minDelta = Infinity; let prev = performance.now();
+  for (let i = 0; i < 20000; i++) {
+    const now = performance.now();
+    const delta = now - prev;
+    if (delta > 0 && delta < minDelta) minDelta = delta;
+    prev = now;
+  }
+  out.nowResolution = minDelta;
+  out.memory = performance.memory ? { jsHeapSizeLimit: performance.memory.jsHeapSizeLimit, totalJSHeapSize: performance.memory.totalJSHeapSize, usedJSHeapSize: performance.memory.usedJSHeapSize } : null;
+  const nav = performance.getEntriesByType('navigation')[0];
+  out.navigation = nav ? { type: nav.type, protocol: nav.protocol, nextHopProtocol: nav.nextHopProtocol } : null;
+  out.timeOriginIsFloat = performance.timeOrigin % 1 !== 0;
+  return out;
+});
+
+Promise.all(tasks).then(() => {
+  window.__probe = P;
+  window.__probe_done = true;
+});
+</script>
+</body>
+</html>

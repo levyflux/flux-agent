@@ -9230,6 +9230,121 @@ impl Default for BrowserComputerUseConfig {
     }
 }
 
+/// Fingerprint-browser backend for `web_read` (`[browser.fingerprint]` section).
+///
+/// Renders pages in [Camoucat](https://github.com/daijro/camoucat) (formerly
+/// Camoufox), in Google Chrome through Patchright, or in CloakBrowser's
+/// patched Chromium, through a read-only sidecar: it opens a page and returns
+/// its address, title and text, and never types or submits. The sidecar runs
+/// outside the tool sandbox, so this is opt-in and needs the `tools-external`
+/// feature.
+#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
+#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
+#[prefix = "browser.fingerprint"]
+pub struct BrowserFingerprintConfig {
+    /// Render `web_read` pages in the fingerprint browser instead of the
+    /// `browser` automation tool. Off by default.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Sidecar command as argv; the first element is the program. Required
+    /// when `enabled`. Example:
+    /// `["python3", "/opt/flux-agent/browser_bridge.py"]`.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// Engine the sidecar drives: `camoucat` (an open-source anti-detect
+    /// Firefox), `chrome` (Google Chrome through Patchright) or `cloakbrowser`
+    /// (CloakBrowser's patched Chromium, needs a license key).
+    #[serde(default = "default_browser_fingerprint_engine")]
+    pub engine: String,
+    /// Proxy for the fingerprint browser as a URL (`http://`, `https://` or
+    /// `socks5://`, with an optional user and password). Handed to the sidecar
+    /// in its environment, never on its command line.
+    #[serde(default)]
+    #[secret]
+    #[credential_class = "encrypted_secret"]
+    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
+    pub proxy: Option<String>,
+    /// Match the browser's timezone, locale, geolocation and WebRTC address to
+    /// the exit address. Needs Camoucat's `geoip` extra.
+    #[serde(default)]
+    pub geoip: bool,
+    /// OS the browser's device identity claims: `windows`, `macos` or `linux`.
+    /// Unset claims this machine's own OS, which is what stock Firefox on it
+    /// looks like.
+    #[serde(default)]
+    pub os: Option<String>,
+    /// Timezone the browser reports, as an IANA name (`America/Los_Angeles`).
+    /// Unset keeps this machine's. The `chrome` engine applies it; set it to
+    /// the exit address's zone when reading through a proxy.
+    #[serde(default)]
+    pub timezone: Option<String>,
+    /// Locale the browser reports, as a BCP 47 tag (`en-US`). Unset keeps this
+    /// machine's. The `chrome` engine applies it.
+    #[serde(default)]
+    pub locale: Option<String>,
+    /// Click through Cloudflare's interactive check when a challenge page
+    /// appears, with a humanized pointer. Off by default: it is the one action
+    /// this backend takes on a page.
+    #[serde(default)]
+    pub pass_challenges: bool,
+    /// Run the browser in a window instead of headless. A window needs a
+    /// logged-in desktop session.
+    #[serde(default)]
+    pub headed: bool,
+    /// Directory of a persistent browser profile, so a site sees the same
+    /// device, cookies and storage across reads.
+    #[serde(default)]
+    pub profile_dir: Option<String>,
+    /// Chrome binary for the `chrome` engine; unset uses the installed Google
+    /// Chrome.
+    #[serde(default)]
+    pub chrome_binary: Option<String>,
+    /// CloakBrowser license key. Used by the `cloakbrowser` engine only.
+    #[serde(default)]
+    #[secret]
+    #[credential_class = "encrypted_secret"]
+    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
+    pub license_key: Option<String>,
+    /// Retry a plain-HTTP read the site refused once in the fingerprint
+    /// browser. A rate limit is never retried, and a host that refuses the
+    /// browser too is left alone for the usual cooldown.
+    #[serde(default)]
+    pub escalate_on_block: bool,
+    /// Per-step timeout in seconds for the sidecar (default: 60).
+    #[serde(default = "default_browser_fingerprint_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+fn default_browser_fingerprint_timeout_secs() -> u64 {
+    60
+}
+
+fn default_browser_fingerprint_engine() -> String {
+    "camoucat".into()
+}
+
+impl Default for BrowserFingerprintConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            command: Vec::new(),
+            engine: default_browser_fingerprint_engine(),
+            proxy: None,
+            geoip: false,
+            os: None,
+            timezone: None,
+            locale: None,
+            pass_challenges: false,
+            headed: false,
+            profile_dir: None,
+            chrome_binary: None,
+            license_key: None,
+            escalate_on_block: false,
+            timeout_secs: default_browser_fingerprint_timeout_secs(),
+        }
+    }
+}
+
 /// Browser automation configuration (`[browser]` section).
 ///
 /// Gates two distinct tools on two independent flags: `enabled` (default
@@ -9289,6 +9404,10 @@ pub struct BrowserConfig {
     #[serde(default)]
     #[nested]
     pub computer_use: BrowserComputerUseConfig,
+    /// Fingerprint-browser backend for `web_read`
+    #[serde(default)]
+    #[nested]
+    pub fingerprint: BrowserFingerprintConfig,
     /// Private/internal hosts allowed to bypass SSRF protection.
     /// Exact and subdomain matches are supported; `["*"]` permits **all** private/local
     /// hosts (RFC 1918, loopback, link-local, `.local`). Default: empty (deny).
@@ -9345,6 +9464,7 @@ impl Default for BrowserConfig {
             native_webdriver_url: default_browser_webdriver_url(),
             native_chrome_path: None,
             computer_use: BrowserComputerUseConfig::default(),
+            fingerprint: BrowserFingerprintConfig::default(),
             allowed_private_hosts: vec![],
         }
     }
@@ -40342,6 +40462,21 @@ default_temperature = 0.7
         assert!(b.computer_use.window_allowlist.is_empty());
         assert!(b.computer_use.max_coordinate_x.is_none());
         assert!(b.computer_use.max_coordinate_y.is_none());
+        assert!(!b.fingerprint.enabled, "fingerprint browser must be opt-in");
+        assert!(b.fingerprint.command.is_empty());
+        assert_eq!(b.fingerprint.engine, "camoucat");
+        assert!(b.fingerprint.proxy.is_none());
+        assert!(!b.fingerprint.geoip);
+        assert!(b.fingerprint.os.is_none());
+        assert!(b.fingerprint.timezone.is_none());
+        assert!(b.fingerprint.locale.is_none());
+        assert!(!b.fingerprint.pass_challenges);
+        assert!(!b.fingerprint.headed);
+        assert!(b.fingerprint.profile_dir.is_none());
+        assert!(b.fingerprint.chrome_binary.is_none());
+        assert!(b.fingerprint.license_key.is_none());
+        assert!(!b.fingerprint.escalate_on_block);
+        assert_eq!(b.fingerprint.timeout_secs, 60);
     }
 
     #[test]
@@ -40365,6 +40500,23 @@ default_temperature = 0.7
                 window_allowlist: vec!["Chrome".into(), "Visual Studio Code".into()],
                 max_coordinate_x: Some(3840),
                 max_coordinate_y: Some(2160),
+            },
+            fingerprint: BrowserFingerprintConfig {
+                enabled: true,
+                command: vec!["python3".into(), "/opt/flux-agent/browser_bridge.py".into()],
+                engine: "chrome".into(),
+                proxy: Some("socks5://user:pass@proxy.example.com:1080".into()),
+                geoip: true,
+                os: Some("windows".into()),
+                timezone: Some("America/New_York".into()),
+                locale: Some("en-US".into()),
+                pass_challenges: true,
+                headed: true,
+                profile_dir: Some("/var/lib/flux-agent/profile".into()),
+                chrome_binary: Some("/opt/chrome-for-testing/Google Chrome for Testing".into()),
+                license_key: Some("cb-key".into()),
+                escalate_on_block: true,
+                timeout_secs: 45,
             },
             allowed_private_hosts: vec![],
         };
@@ -40393,6 +40545,53 @@ default_temperature = 0.7
         assert_eq!(parsed.computer_use.window_allowlist.len(), 2);
         assert_eq!(parsed.computer_use.max_coordinate_x, Some(3840));
         assert_eq!(parsed.computer_use.max_coordinate_y, Some(2160));
+        assert!(parsed.fingerprint.enabled);
+        assert_eq!(
+            parsed.fingerprint.command,
+            vec![
+                "python3".to_string(),
+                "/opt/flux-agent/browser_bridge.py".to_string()
+            ]
+        );
+        assert_eq!(parsed.fingerprint.engine, "chrome");
+        assert_eq!(
+            parsed.fingerprint.proxy.as_deref(),
+            Some("socks5://user:pass@proxy.example.com:1080")
+        );
+        assert!(parsed.fingerprint.geoip);
+        assert_eq!(parsed.fingerprint.os.as_deref(), Some("windows"));
+        assert_eq!(
+            parsed.fingerprint.timezone.as_deref(),
+            Some("America/New_York")
+        );
+        assert_eq!(parsed.fingerprint.locale.as_deref(), Some("en-US"));
+        assert!(parsed.fingerprint.pass_challenges);
+        assert!(parsed.fingerprint.headed);
+        assert_eq!(
+            parsed.fingerprint.profile_dir.as_deref(),
+            Some("/var/lib/flux-agent/profile")
+        );
+        assert_eq!(
+            parsed.fingerprint.chrome_binary.as_deref(),
+            Some("/opt/chrome-for-testing/Google Chrome for Testing")
+        );
+        assert_eq!(parsed.fingerprint.license_key.as_deref(), Some("cb-key"));
+        assert!(parsed.fingerprint.escalate_on_block);
+        assert_eq!(parsed.fingerprint.timeout_secs, 45);
+    }
+
+    #[test]
+    async fn browser_fingerprint_stays_off_for_configs_without_the_section() {
+        let parsed: BrowserConfig = toml::from_str(
+            r#"
+backend = "agent_browser"
+"#,
+        )
+        .unwrap();
+        assert!(!parsed.fingerprint.enabled);
+        assert!(parsed.fingerprint.command.is_empty());
+        assert!(!parsed.fingerprint.escalate_on_block);
+        assert_eq!(parsed.fingerprint.timeout_secs, 60);
     }
 
     #[test]
@@ -40421,6 +40620,7 @@ default_temperature = 0.7
         assert!(parsed.browser.enabled);
         assert!(!parsed.browser.automation_enabled);
         assert_eq!(parsed.browser.allowed_domains, vec!["*".to_string()]);
+        assert!(!parsed.browser.fingerprint.enabled);
     }
 
     /// Migration guard: a pre-split config that opted into `[browser]` gets

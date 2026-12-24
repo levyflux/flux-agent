@@ -100,6 +100,96 @@ echo "Open https://example.com and tell me what it says" | zeroclaw agent -a ass
 
 </div>
 
+## Fingerprint browser for `web_read`
+
+Some sites refuse plain HTTP requests and let a real browser through. flux-agent can render `web_read` pages in a fingerprint browser through a read-only sidecar (`crates/zeroclaw-runtime/sidecar/browser_bridge.py`).
+
+The backend opens a page and returns its address, title and text. It never types or submits, and it uses a session of its own, never the one named by `browser.session_name`. It does look at the page the way a person does before reading it, with a pointer move, a few wheel turns and a pause. The only click it can ever make is the checkbox of Cloudflare's interactive check, and only when `pass_challenges` is on.
+
+### Engines
+
+| `browser.fingerprint.engine` | Browser | License | Notes |
+|---|---|---|---|
+| `camoucat` (default) | [Camoucat](https://github.com/daijro/camoucat) (formerly Camoufox), an anti-detect Firefox whose device identity is answered from C++ | MPL-2.0 browser, MIT launcher | No key. Presents a Firefox identity, a fresh device per launch |
+| `chrome` | Google Chrome, or a Chrome for Testing binary, through [Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) | Chrome is proprietary, Patchright is Apache-2.0 | A real Chromium identity. Patchright keeps the CDP leaks of plain Playwright shut. `headed = true` is required: in headless mode Chrome's own UA says `HeadlessChrome`, which no driver setting removes. Runs a persistent profile (a `profile_dir`, or `~/.flux-agent/browser/chrome-profile`) |
+| `cloakbrowser` | [CloakBrowser](https://github.com/CloakHQ/cloakbrowser), a Chromium patched at the source level | MIT wrapper, proprietary binary | Needs a license key, in `license_key` or in `CLOAKBROWSER_LICENSE_KEY` |
+
+### Install an engine
+
+<div class="os-tabs-src">
+
+#### sh
+
+```sh
+# camoucat (default)
+pip install -U "camoucat[geoip]"
+camoucat fetch
+# chrome
+pip install -U patchright
+# cloakbrowser
+pip install -U cloakbrowser
+```
+
+</div>
+
+`camoucat fetch` downloads the browser build the installed launcher was tested with. Python 3.11 to 3.14 is required. Run the commands as the user that runs flux-agent, and point `browser.fingerprint.command` at that Python.
+
+### Configure the backend
+
+| Config key | Default | Effect |
+|---|---|---|
+| `browser.fingerprint.enabled` | `false` | Render `web_read` pages in the fingerprint browser instead of the `browser` automation tool |
+| `browser.fingerprint.command` | `[]` | Sidecar command as argv. Required when `enabled` |
+| `browser.fingerprint.engine` | `camoucat` | `camoucat`, `chrome` or `cloakbrowser` |
+| `browser.fingerprint.proxy` | none | Proxy URL (`http://`, `https://` or `socks5://`, with an optional user and password) for the browser |
+| `browser.fingerprint.geoip` | `false` | Match timezone, locale, geolocation and the WebRTC address to the exit address. Needs the `geoip` extra |
+| `browser.fingerprint.os` | none | OS the device identity claims: `windows`, `macos` or `linux`. Unset claims this machine's own. `camoucat` only |
+| `browser.fingerprint.timezone` | none | IANA timezone the browser reports (`America/New_York`). Unset keeps this machine's. `chrome` engine; set it to the proxy exit's zone |
+| `browser.fingerprint.locale` | none | BCP 47 locale the browser reports (`en-US`). Unset keeps this machine's. `chrome` engine |
+| `browser.fingerprint.pass_challenges` | `false` | Wait out Cloudflare's check and click its checkbox when a challenge page appears |
+| `browser.fingerprint.headed` | `false` | Run the browser in a window. Needs a logged-in desktop session. Required for the `chrome` engine |
+| `browser.fingerprint.profile_dir` | none | Directory of a persistent profile, so a site sees the same device, cookies and storage across reads |
+| `browser.fingerprint.chrome_binary` | none | Chrome binary for the `chrome` engine. Unset uses the installed Google Chrome |
+| `browser.fingerprint.license_key` | none | CloakBrowser license key. Used by the `cloakbrowser` engine only |
+| `browser.fingerprint.escalate_on_block` | `false` | Retry a plain-HTTP read the site refused once in the fingerprint browser |
+| `browser.fingerprint.timeout_secs` | `60` | Per-step timeout for the sidecar |
+
+```toml
+[browser]
+allowed_domains = ["example.com"]
+
+[browser.fingerprint]
+enabled = true
+command = ["python3", "/opt/flux-agent/crates/zeroclaw-runtime/sidecar/browser_bridge.py"]
+engine = "chrome"
+headed = true
+profile_dir = "/var/lib/flux-agent/profile"
+escalate_on_block = true
+```
+
+The build needs the `tools-external` feature, which the default feature set includes.
+
+### Behavior
+
+- `web_read` still tries plain HTTP first. The browser renders a page that needs scripts, or a page whose plain request was refused when `escalate_on_block` is on.
+- A host whose plain-HTTP read did not work is remembered for the cooldown, and its next reads go straight to the browser.
+- A rate limit is never retried. A host that refuses the browser too is left alone for the usual cooldown.
+- The address `web_read` was asked to read and the address the browser lands on are both checked against `browser.allowed_domains` and `browser.allowed_private_hosts`. Local names and bare IP addresses are refused.
+- The sidecar starts on the first read, is replaced if it stops answering, and is killed when the tool is dropped. If the browser or its page dies between reads, the bridge starts a fresh engine and reopens the page once.
+- The proxy URL and the license key are passed in the sidecar's environment, never on its command line. Camoucat's own telemetry is off.
+- With `pass_challenges` on, a Cloudflare challenge page (`Just a moment...`) is waited out, and its checkbox is clicked with a humanized pointer up to three times and at most 30 seconds, before the read gives up as blocked.
+
+### Checking a setup
+
+`crates/zeroclaw-runtime/sidecar/probe/` holds a fingerprint probe page and two scripts that run it in each engine and compare the results. Serve that directory, run `run.py`, then `compare.py`. It shows what a site can read from the browser, which is the quickest way to tell a working setup from one that is flagged.
+
+### Security notes
+
+- The sidecar runs a browser process outside the tool sandbox, so the feature is opt-in and off by default.
+- A fingerprint and a humanized pointer lower what a site can tell from the request; they do not hide a bad IP address. Sites that block by IP reputation, or that ask for a login, still refuse.
+- `headed = true` opens a window on the desktop, and a `profile_dir` keeps cookies and storage on disk between reads. Give it a directory of its own, not a profile you sign in with.
+- Page text is untrusted data, as with any other `web_read` source. An agent that reads pages should not also hold tools that act.
+
 ## VNC Setup (GUI Access)
 
 For debugging or when you need visual browser access:

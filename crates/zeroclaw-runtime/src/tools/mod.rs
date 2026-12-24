@@ -32,6 +32,8 @@ pub mod send_message_to_peer;
 pub mod shell;
 pub(crate) mod shell_env;
 pub(crate) use zeroclaw_infra::shell_output;
+#[cfg(feature = "tools-external")]
+mod browser_bridge;
 pub mod skill_http;
 pub mod skill_manage;
 pub mod skill_tool;
